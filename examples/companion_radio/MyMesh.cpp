@@ -248,7 +248,7 @@ void MyMesh::updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, co
 
 bool MyMesh::Frame::isChannelMsg() const {
   return buf[0] == RESP_CODE_CHANNEL_MSG_RECV || buf[0] == RESP_CODE_CHANNEL_MSG_RECV_V3 ||
-         buf[0] == RESP_CODE_CHANNEL_DATA_RECV;
+         buf[0] == RESP_CODE_CHANNEL_DATA_RECV || buf[0] == isra::RESP_CHANNEL_MSG_SENT;
 }
 
 void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
@@ -552,47 +552,74 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
 }
 
-// The tag a mirrored message ends with. The text is cut first (never in the
-// middle of a UTF-8 character) so the tag always fits.
-#define MIRROR_TAG " \xC2\xB7 enviada pelo Wio"   // " · enviada pelo Wio"
-
-static int mirrorText(uint8_t *f, int i, const char *text) {
-  const int tag_len = (int)strlen(MIRROR_TAG);
-  int tlen = strlen(text);
-  if (i + tlen + tag_len > MAX_FRAME_SIZE) tlen = mesh::validUtf8PrefixLength(text, MAX_FRAME_SIZE - i - tag_len);
-  memcpy(&f[i], text, tlen); i += tlen;
-  memcpy(&f[i], MIRROR_TAG, tag_len); i += tag_len;
-  return i;
-}
-
-void MyMesh::mirrorSentDM(const ContactInfo &to, uint32_t ts, const char *text) {
+// isra: a message composed on the device goes into the app's queue too (RAM
+// only: nothing on air, nothing on flash), as frame 30/31; deliverSent() hands
+// it to each host as it reads it. docs/isra-protocol.md, section 3.
+void MyMesh::queueSentDM(const ContactInfo &to, uint32_t ts, const char *text, bool ack_expected) {
   uint8_t f[MAX_FRAME_SIZE];
-  int i = 0;
-  if (app_target_ver >= 3) { f[i++] = RESP_CODE_CONTACT_MSG_RECV_V3; f[i++] = 0; f[i++] = 0; f[i++] = 0; }
-  else f[i++] = RESP_CODE_CONTACT_MSG_RECV;
-  memcpy(&f[i], to.id.pub_key, 6); i += 6;   // filed under the recipient's chat
-  f[i++] = 0xFF;                              // direct, no path
-  f[i++] = TXT_TYPE_PLAIN;
-  memcpy(&f[i], &ts, 4); i += 4;
-  i = mirrorText(f, i, text);
-  addToOfflineQueue(f, i);
+  addToOfflineQueue(f, isra::buildContactSent(f, MAX_FRAME_SIZE, to.id.pub_key, TXT_TYPE_PLAIN, ts, text));
+  if (ack_expected) _sent_dms.add(to.id.pub_key, ts, _ms->getMillis());
   if (_serial->isConnected()) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
 }
 
-void MyMesh::mirrorSentChannel(uint8_t channel_idx, uint32_t ts, const char *text) {
+void MyMesh::queueSentChannel(uint8_t channel_idx, uint32_t ts, const char *text) {
   uint8_t f[MAX_FRAME_SIZE];
-  char line[MAX_FRAME_SIZE];
-  snprintf(line, sizeof(line), "%s: %s", getNodeName(), text);   // as a channel post reads on air
-  int i = 0;
-  if (app_target_ver >= 3) { f[i++] = RESP_CODE_CHANNEL_MSG_RECV_V3; f[i++] = 0; f[i++] = 0; f[i++] = 0; }
-  else f[i++] = RESP_CODE_CHANNEL_MSG_RECV;
-  f[i++] = channel_idx;
-  f[i++] = 0xFF;
-  f[i++] = TXT_TYPE_PLAIN;
-  memcpy(&f[i], &ts, 4); i += 4;
-  i = mirrorText(f, i, line);
-  addToOfflineQueue(f, i);
+  addToOfflineQueue(f, isra::buildChannelSent(f, MAX_FRAME_SIZE, channel_idx, TXT_TYPE_PLAIN, ts, text));
   if (_serial->isConnected()) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
+}
+
+// The delivery state of a DM composed on the device changed (the UI's resend
+// logic decides it). One the app sent, or one no longer tracked, is not ours.
+void MyMesh::onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, uint8_t attempt, uint32_t ack_crc) {
+  isra::SentDmTable::Entry *e = _sent_dms.find(prefix, 4, ts);
+  if (!e) return;
+  const uint32_t now = _ms->getMillis();
+  uint32_t trip_time = 0;
+  if (status == isra::SENT_DELIVERED) {
+    trip_time = now - e->sent_ms;
+    // live, as for the app's own DMs, to the hosts that know device-sent ones
+    // (not through expected_ack_table: the UI already matched this ACK)
+    uint8_t f[9];
+    f[0] = PUSH_CODE_SEND_CONFIRMED;
+    memcpy(&f[1], &ack_crc, 4);
+    memcpy(&f[5], &trip_time, 4);
+    for (int i = 0; i < _serial->linkCount(); i++) {
+      if (_link_caps.has(i, isra::CAP_SENT_MSGS) && _serial->linkConnected(i)) _serial->writeFrameTo(i, f, sizeof(f));
+    }
+  } else if (status == isra::SENT_RETRYING) {
+    e->sent_ms = now;
+  }
+  // still queued as frame 30: written into it, else a frame 32
+  bool patched = false;
+  for (int i = 0; i < offline_queue_len && !patched; i++) {
+    patched = isra::patchSentFrame(offline_queue[i].buf, offline_queue[i].len, e->prefix, 6, ts, status, attempt);
+  }
+  if (!patched) {
+    uint8_t f[isra::SENT_STATUS_LEN];
+    addToOfflineQueue(f, isra::buildSentStatus(f, e->prefix, ts, status, attempt, trip_time));
+    if (_serial->isConnected()) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
+  }
+  if (status == isra::SENT_DELIVERED || status == isra::SENT_FAILED) e->used = false;
+}
+
+// A frame 30/31/32 taken off the queue goes to each link as its host reads it:
+// as it is with SENT_MSGS, else 30/31 as a received message with the tag and
+// 32 not at all. True when the link that asked got something.
+bool MyMesh::deliverSent(const uint8_t *frame, int len, int asked) {
+  uint8_t conv[MAX_FRAME_SIZE];
+  bool answered = false;
+  for (int i = 0; i < _serial->linkCount(); i++) {
+    const uint8_t *out = frame;
+    int n = len;
+    if (!_link_caps.has(i, isra::CAP_SENT_MSGS)) {
+      n = isra::convertSentFrame(frame, len, conv, MAX_FRAME_SIZE, _link_caps.appVer(i, app_target_ver), getNodeName());
+      out = conv;
+    }
+    if (n <= 0) continue;
+    _serial->writeFrameTo(i, out, n);
+    if (i == asked) answered = true;
+  }
+  return answered;
 }
 
 bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
@@ -1771,6 +1798,7 @@ bool MyMesh::setChannelLocal(uint8_t idx, const ChannelDetails& ch) {
 void MyMesh::handleCmdFrame(size_t len) {
   if (cmd_frame[0] == CMD_DEVICE_QUERY && len >= 2) { // sent when app establishes connection
     app_target_ver = cmd_frame[1];                    // which version of protocol does app understand
+    _link_caps.setAppVer(_serial->replyTarget(), app_target_ver);
 
     int i = 0;
     out_frame[i++] = RESP_CODE_DEVICE_INFO;
@@ -2155,15 +2183,24 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
   } else if (cmd_frame[0] == CMD_SYNC_NEXT_MESSAGE) {
     int out_len;
-    if ((out_len = getFromOfflineQueue(out_frame)) > 0) {
-      // Taken off the queue for good: every link gets it (an app on Bluetooth
-      // and one on USB), as before replies went only to the one that asked.
-      const int asked = _serial->replyTarget();
-      _serial->setReplyTarget(-1);
-      _serial->writeFrame(out_frame, out_len);
-      _serial->setReplyTarget(asked);
+    bool answered = false;
+    // Taken off the queue for good: every link gets it (an app on Bluetooth
+    // and one on USB), as before replies went only to the one that asked. A
+    // frame the asking host can't read (a 32 without SENT_MSGS) is skipped
+    // for the next one.
+    const int asked = _serial->replyTarget();
+    while (!answered && (out_len = getFromOfflineQueue(out_frame)) > 0) {
+      if (isra::isSentFrame(out_frame[0])) {
+        answered = deliverSent(out_frame, out_len, asked);
+      } else {
+        _serial->setReplyTarget(-1);
+        _serial->writeFrame(out_frame, out_len);
+        _serial->setReplyTarget(asked);
+        answered = true;
+      }
       if (_listener) _listener->onQueueSizeChanged(offline_queue_len);
-    } else {
+    }
+    if (!answered) {
       out_frame[0] = RESP_CODE_NO_MORE_MESSAGES;
       _serial->writeFrame(out_frame, 1);
     }

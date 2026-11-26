@@ -248,7 +248,8 @@ public:
   // Send a DM composed on the device and file it (with end-to-end ACK tracking
   // and auto-resend) into the history. False if it couldn't be sent.
   bool sendDirectText(const ContactInfo& to, const char* text) {
-    uint32_t send_ts = rtc_clock.getCurrentTime();
+    // unique: the same text to several contacts in one second has one ACK code
+    uint32_t send_ts = rtc_clock.getCurrentTimeUnique();
     uint32_t expected_ack = 0, est_timeout = 0;
     if (the_mesh.sendMessage(to, send_ts, 0, text, expected_ack, est_timeout) <= 0) return false;
     uint32_t tag = 0, deadline = 0;
@@ -260,7 +261,7 @@ public:
     }
     history.storeDMMsg(to.id.pub_key, true, text, tag, deadline, tag ? send_ts : 0,
                        _prefs ? _prefs->dm_resend_count : 0);
-    the_mesh.mirrorSentDM(to, send_ts, text);
+    the_mesh.queueSentDM(to, send_ts, text, tag != 0);
     return true;
   }
 
@@ -272,7 +273,7 @@ public:
     uint32_t send_ts = rtc_clock.getCurrentTime();
     if (!the_mesh.sendGroupMessage(send_ts, ch.channel,
                                    the_mesh.getNodeName(), text, strlen(text))) return false;
-    the_mesh.mirrorSentChannel(channel_idx, send_ts, text);
+    the_mesh.queueSentChannel(channel_idx, send_ts, text);
     char entry[MSG_TEXT_BUF];
     snprintf(entry, sizeof(entry), "Me: %s", text);
     int pos = addChannelMsg(channel_idx, entry, 0, nullptr, 0, true);
@@ -410,7 +411,10 @@ public:
     if (msgcount == 0) markAllRead();   // the app drained the queue: nothing is unread any more
   }
 
-  void onACKRecv(uint32_t ack_crc) override { history.markDmDelivered(ack_crc); }
+  void onACKRecv(uint32_t ack_crc) override {
+    const DmHistEntry* e = history.markDmDelivered(ack_crc);
+    if (e) the_mesh.onSentDmStatus(e->prefix, e->msg_ts, isra::SENT_DELIVERED, e->attempt, ack_crc);
+  }
   void onAdvertHeard(bool was_flood) override { events.push(UiEventType::AdvertHeard, nullptr, was_flood); }
   void onAdvertPosition(const uint8_t* pub_key, const char* name, int32_t lat_1e6, int32_t lon_1e6) override {
     live_share.onAdvertPosition(pub_key, name, lat_1e6, lon_1e6);

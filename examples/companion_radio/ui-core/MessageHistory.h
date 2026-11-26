@@ -475,9 +475,9 @@ public:
   }
 
   // Called when an end-to-end ACK arrives (routed from MyMesh::onAckRecv).
-  // Marks the matching pending outgoing DM as delivered.
-  void markDmDelivered(uint32_t ack_crc) {
-    if (ack_crc == 0) return;
+  // Marks the matching pending outgoing DM as delivered; that entry, if any.
+  const DmHistEntry* markDmDelivered(uint32_t ack_crc) {
+    if (ack_crc == 0) return nullptr;
     for (int i = 0; i < _dm_hist_count; i++) {
       DmHistEntry& e = _dm_hist[(_dm_hist_head + i) % DM_HIST_MAX];
       if (e.outgoing && e.ack_status == ACK_PENDING && e.ack_tag == ack_crc) {
@@ -485,7 +485,7 @@ public:
 #ifdef HIST_ARCHIVE
         if (_arc) _arc->dmUpdate(e);
 #endif
-        return;
+        return &e;
       }
     }
     // A late ACK for an earlier attempt still proves delivery. Only the latest
@@ -507,9 +507,10 @@ public:
 #ifdef HIST_ARCHIVE
         if (_arc) _arc->dmUpdate(e);
 #endif
-        return;
+        return &e;
       }
     }
+    return nullptr;
   }
 
   // Periodic resend driver for outgoing DMs whose ACK deadline lapsed with no
@@ -544,6 +545,7 @@ public:
 #ifdef HIST_ARCHIVE
         if (_arc) _arc->dmUpdate(e);        // the thread is read from it: a dot per send
 #endif
+        the_mesh.onSentDmStatus(e.prefix, e.msg_ts, isra::SENT_RETRYING, e.attempt);
       } else {
         failDm(e);                          // couldn't compose/send — give up
       }
@@ -616,6 +618,7 @@ private:
 #ifdef HIST_ARCHIVE
     if (_arc) _arc->dmUpdate(e);
 #endif
+    the_mesh.onSentDmStatus(e.prefix, e.msg_ts, isra::SENT_FAILED, e.attempt);
   }
 
 #ifdef HIST_ARCHIVE

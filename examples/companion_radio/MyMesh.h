@@ -112,12 +112,14 @@ struct DiscoverResult {
 
 class MyMesh : public BaseChatMesh, public DataStoreHost {
 public:
-  // Own build: a message composed on the device is also handed to the phone
-  // app, as if received, with a tag, so the app's history has both sides.
-  // Only the app's queue (RAM, the same slots as received messages): nothing
-  // goes on air, nothing is written to flash, the device history is untouched.
-  void mirrorSentDM(const ContactInfo &to, uint32_t ts, const char *text);
-  void mirrorSentChannel(uint8_t channel_idx, uint32_t ts, const char *text);
+  // isra (docs/isra-protocol.md, section 3): a message composed on the device
+  // is handed to the phone app too, as frame 30/31 (or, to an app that doesn't
+  // read those, as a received one with a tag), and a DM's delivery state as it
+  // changes (frame 32, isra::SENT_*). Only the app's queue (RAM, the same slots
+  // as received messages): nothing on air, nothing on flash.
+  void queueSentDM(const ContactInfo &to, uint32_t ts, const char *text, bool ack_expected);
+  void queueSentChannel(uint8_t channel_idx, uint32_t ts, const char *text);
+  void onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, uint8_t attempt, uint32_t ack_crc = 0);
   // Everything MyMesh tells the on-device UI goes through this one interface
   // (set with setListener()); MyMesh itself has no UI concepts. The first
   // block mirrors upstream meshcore-dev/MeshCore's MyMesh::Listener (PR #3431
@@ -712,6 +714,7 @@ private:
   void handleIsraCmd(size_t len);
   bool phonePosUsable() const;
   bool pushPositionRequest(int only_link = -1);
+  bool deliverSent(const uint8_t *frame, int len, int asked);
   void israLoop();
   bool cliRadioCommand(const char* command, char* reply, int n);
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
@@ -889,6 +892,7 @@ private:
   uint8_t cmd_frame[MAX_FRAME_SIZE + 1];
   isra::LinkCaps _link_caps;        // what the host on each link turned on (HELLO)
   isra::PosRequestGate _pos_req;    // POSITION REQUEST pushes, once a minute at most
+  isra::SentDmTable _sent_dms;      // DMs composed on the device waiting for their ACK
   uint8_t out_frame[MAX_FRAME_SIZE + 1];
   CayenneLPP telemetry;
 
