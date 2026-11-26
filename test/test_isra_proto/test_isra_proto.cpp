@@ -2,8 +2,9 @@
 #include <string>
 
 // The isra protocol's pure pieces (examples/companion_radio/IsraProto.h,
-// docs/isra-protocol.md): caps per link, PHONE_POS checks, the position
-// request's rate limit, and the device-sent message frames.
+// docs/isra-protocol.md): caps per link and per connection, PHONE_POS checks,
+// the position request's rate limit, the device-sent message frames (revision
+// 2, under 0xE1) and the queue pressure rules.
 #include "../../examples/companion_radio/IsraProto.h"
 
 using namespace isra;
@@ -63,6 +64,65 @@ TEST(LinkCaps, AppVerPerLinkElseTheLastOne) {
   EXPECT_EQ(c.appVer(0, 9), 9);
   c.clear(1);                         // caps only
   EXPECT_EQ(c.appVer(1, 9), 2);
+}
+
+// ── caps go with the connection (connect counter) ─────────────────────────
+
+TEST(LinkCaps, ClearedWhenTheBluetoothLinkHasNoHost) {
+  LinkCaps c;
+  c.track(0, true, true, 1);
+  c.set(0, FW_CAPS);
+  c.track(0, true, true, 1);           // same connection: kept
+  EXPECT_TRUE(c.has(0, CAP_SENT_MSGS));
+  c.track(0, true, false, 1);          // dropped
+  EXPECT_FALSE(c.has(0, CAP_SENT_MSGS));
+}
+
+TEST(LinkCaps, DropAndReconnectBetweenTwoLooksClearsThem) {
+  LinkCaps c;
+  c.track(0, true, true, 1);
+  c.set(0, FW_CAPS);
+  // the next look: connected again, but a new connection (count 1 -> 2)
+  c.track(0, true, true, 2);
+  EXPECT_FALSE(c.has(0, CAP_SENT_MSGS));
+  EXPECT_FALSE(c.has(0, CAP_PHONE_POS));
+  // the new host's HELLO is tracked first, then kept
+  c.track(0, true, true, 2);
+  c.set(0, CAP_PHONE_POS);
+  c.track(0, true, true, 2);
+  EXPECT_TRUE(c.has(0, CAP_PHONE_POS));
+}
+
+TEST(LinkCaps, AHelloFromTheNewHostBeforeTheLoopLooksIsKept) {
+  LinkCaps c;
+  c.track(0, true, true, 1);
+  c.set(0, FW_CAPS);                   // host A
+  // A drops, B connects (count 2) and sends HELLO before israLoop runs:
+  c.track(0, true, true, 2);           // HELLO tracks its link first
+  c.set(0, CAP_PHONE_POS);             // B's caps
+  c.track(0, true, true, 2);           // israLoop afterwards
+  EXPECT_TRUE(c.has(0, CAP_PHONE_POS));
+  EXPECT_FALSE(c.has(0, CAP_SENT_MSGS));   // nothing of A's
+}
+
+TEST(LinkCaps, ALinkWithoutDropsOrCountKeepsThem) {
+  LinkCaps c;                          // USB: no disconnect event, count stays 0
+  c.set(1, FW_CAPS);
+  c.track(1, false, false, 0);
+  c.track(1, false, true, 0);
+  EXPECT_TRUE(c.has(1, CAP_SENT_MSGS));
+  c.track(-1, true, false, 5);         // no such link: nothing happens
+  c.track(LinkCaps::MAX_LINKS, true, false, 5);
+  EXPECT_TRUE(c.has(1, CAP_SENT_MSGS));
+}
+
+TEST(LinkCaps, TrackedPerLink) {
+  LinkCaps c;
+  c.set(0, FW_CAPS);
+  c.set(1, FW_CAPS);
+  c.track(0, true, true, 3);           // link 0 had a new host
+  EXPECT_FALSE(c.has(0, CAP_SENT_MSGS));
+  EXPECT_TRUE(c.has(1, CAP_SENT_MSGS));
 }
 
 // ── PHONE_POS ───────────────────────────────────────────────────────────────
@@ -303,6 +363,54 @@ TEST(SentFrames, ALongTextIsCutAtACharacterSoTheTagFits) {
   EXPECT_EQ(got.substr(got.size() - tag.size()), tag);
   EXPECT_EQ((got.size() - tag.size()) % 2, 0u);
   EXPECT_EQ(mesh::validUtf8PrefixLength(got.c_str(), got.size()), got.size());
+}
+
+// ── queue pressure ──────────────────────────────────────────────────────────
+
+// The queue's frame as MyMesh keeps it; a channel message is 8/17/27.
+struct QFrame {
+  uint8_t len;
+  uint8_t buf[176];
+  bool isChannelMsg() const { return buf[0] == 8 || buf[0] == 17 || buf[0] == 27; }
+};
+
+QFrame recvDM() { QFrame q = {}; q.buf[0] = 16; q.len = 20; return q; }
+QFrame recvChannel() { QFrame q = {}; q.buf[0] = 17; q.len = 20; return q; }
+QFrame sentDM() { QFrame q = {}; q.len = (uint8_t)buildContactSent(q.buf, 176, PREFIX, 0, 1, "a"); return q; }
+QFrame sentChannel() { QFrame q = {}; q.len = (uint8_t)buildChannelSent(q.buf, 176, 0, 0, 1, "a"); return q; }
+QFrame sentStatus() { QFrame q = {}; q.len = (uint8_t)buildSentStatus(q.buf, PREFIX, 1, SENT_FAILED, 3, 0); return q; }
+
+TEST(QueuePressure, TheOldestDeviceSentEntryGoesFirst) {
+  QFrame q[5] = { recvChannel(), recvDM(), sentChannel(), sentDM(), recvChannel() };
+  QFrame in = recvDM();
+  EXPECT_EQ(queueVictim(q, 5, in.buf, in.len), 2);
+  QFrame q2[3] = { recvChannel(), recvDM(), sentStatus() };
+  EXPECT_EQ(queueVictim(q2, 3, in.buf, in.len), 2);
+  QFrame q3[3] = { recvDM(), sentDM(), sentChannel() };
+  QFrame in_ch = recvChannel();
+  EXPECT_EQ(queueVictim(q3, 3, in_ch.buf, in_ch.len), 1);
+}
+
+TEST(QueuePressure, ThenTheOldestChannelMessage) {
+  QFrame q[3] = { recvDM(), recvChannel(), recvChannel() };
+  QFrame in = recvDM();
+  EXPECT_EQ(queueVictim(q, 3, in.buf, in.len), 1);
+  QFrame in_sent = sentDM();          // a device-sent one may push out a channel message too
+  EXPECT_EQ(queueVictim(q, 3, in_sent.buf, in_sent.len), 1);
+}
+
+TEST(QueuePressure, NothingToEvictDropsTheNewOne) {
+  QFrame q[2] = { recvDM(), recvDM() };
+  QFrame in = recvDM();
+  EXPECT_EQ(queueVictim(q, 2, in.buf, in.len), -1);
+}
+
+TEST(QueuePressure, AStatusNeverEvicts) {
+  QFrame in = sentStatus();
+  QFrame q[3] = { sentDM(), recvChannel(), sentStatus() };
+  EXPECT_EQ(queueVictim(q, 3, in.buf, in.len), -1);
+  QFrame q2[2] = { recvChannel(), recvDM() };
+  EXPECT_EQ(queueVictim(q2, 2, in.buf, in.len), -1);
 }
 
 // ── device DMs waiting for their ACK ────────────────────────────────────────

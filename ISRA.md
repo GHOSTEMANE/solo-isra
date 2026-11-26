@@ -8,7 +8,7 @@ Firmware para o Seeed Wio Tracker L1: o [MeshCore Solo](https://github.com/Marek
 
 Versão atual: **v2.3.0-isra4**, sobre o Solo **v2.3.0**.
 
-As alterações 3 e 4 usam o protocolo isra (`docs/isra-protocol.md`, revisão 1): um comando privado, 0xE1, que só uma app que o conheça (a MeshCore One com as alterações isra) usa. A app diz no início de cada ligação o que sabe fazer (HELLO), por ligação; o rádio só lhe manda o que ela pediu. Uma app sem isto (a MeshCore One da App Store, a app oficial, a meshcli) não o envia e funciona como no Solo oficial; num rádio sem a isra, a MC1 isra recebe "comando desconhecido" e desliga tudo isto.
+As alterações 3 e 4 usam o protocolo isra (`docs/isra-protocol.md`, revisão 2): um comando privado, 0xE1, que só uma app que o conheça (a MeshCore One com as alterações isra) usa. A app diz no início de cada ligação o que sabe fazer (HELLO), por ligação; o rádio só lhe manda o que ela pediu. Uma app sem isto (a MeshCore One da App Store, a app oficial, a meshcli) não o envia e funciona como no Solo oficial; num rádio sem a isra, a MC1 isra recebe "comando desconhecido" e desliga tudo isto.
 
 ## As alterações
 
@@ -30,9 +30,11 @@ Com "GPS pwr" ligado, o GPS dorme entre leituras e o Solo deixava de enviar a po
 
 Uma mensagem enviada pelo teclado do aparelho (ou o SOS) passa a aparecer na app, na conversa certa. Fica só na fila da app em RAM: nada vai para o ar nem para a flash, e perde-se se o rádio ficar sem corrente antes de a app ligar.
 
-- Com uma app que conhece o protocolo isra: aparece como **enviada**, sem notificação, com o estado de entrega (enviada, entregue com o tempo de ida e volta, a repetir, falhada). Tramas 30/31/32 da proposta `protocolo-mensagens-do-aparelho.md`; uma mensagem direta escrita no aparelho tem hora única (`getCurrentTimeUnique`) e a confirmação chega também em direto (0x82).
+- Com uma app que conhece o protocolo isra: aparece como **enviada**, sem notificação, com o estado de entrega (enviada, entregue com o tempo de ida e volta, a repetir, falhada). Tramas SENT_DM, SENT_CHANNEL e SENT_STATUS (0xE1 0x20/0x21/0x22: as tramas 30/31/32 da proposta `protocolo-mensagens-do-aparelho.md`, passadas para dentro do 0xE1 na revisão 2 para nunca chocarem com códigos novos do MeshCore); uma mensagem direta escrita no aparelho tem hora única (`getCurrentTimeUnique`) e a confirmação chega também em direto (0x82).
 - Com qualquer outra app: como na isra2, recebida, com notificação, "texto · enviada pelo Wio" (num canal, "Nome: texto · enviada pelo Wio"); os estados de entrega não lhe chegam.
 - A fila decide no momento em que cada app a lê, ligação a ligação, por isso uma mensagem escrita com a app desligada chega certa à app que ligar depois.
+- Com a fila da app cheia (128 lugares no Wio), sai primeiro a cópia mais antiga de uma mensagem do aparelho, depois a mensagem de canal mais antiga; um estado de entrega (SENT_STATUS) nunca tira o lugar a nada (perde-se ele).
+- O que uma app pediu no HELLO fica com a ligação Bluetooth dela: se cair e ligar outra app (mesmo que entre duas voltas do ciclo principal), o rádio conta a ligação nova e esquece o pedido da anterior.
 - Testar: com a MeshCore One da App Store, uma DM escrita no aparelho aparece como na isra2. Com a MC1 isra, aparece do lado enviado e passa a entregue quando chega a confirmação.
 - Estado no Solo: não proposto nesta forma (proposta geral na MeshCore One #506 e em meshcore-dev/MeshCore#3225).
 
