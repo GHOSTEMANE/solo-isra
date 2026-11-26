@@ -58,6 +58,13 @@ protected:
   }
   bool     gpsFixFresh() const;
   uint32_t gpsFixWindowMs() const;
+  // "Phone pos" (SensorManager::setPhoneFix): the phone app's position, in
+  // RAM only. Given out like a receiver fix and, while fresh, the GPS is not
+  // woken for one.
+  double   _phone_lat = 0, _phone_lon = 0;
+  uint32_t _phone_fix_ms = 0;
+  bool     _phone_fix_seen = false;
+  bool     phoneFixFresh() const;
   void gpsDutyCycleLoop();
   void start_gps();
   void stop_gps();
@@ -81,6 +88,15 @@ public:
   bool searchGps(uint32_t ms) override;
   bool gpsSearching() const override { return _gps_search_until != 0; }
   void formatGpsDiag(char* out, int n) override;
+  void setPhoneFix(double lat, double lon) override {
+    if (lat == 0.0 && lon == 0.0) return;
+    _phone_lat = lat; _phone_lon = lon; _phone_fix_ms = millis(); _phone_fix_seen = true;
+  }
+  void clearPhoneFix() override {
+    if (!_phone_fix_seen) return;
+    _phone_fix_seen = false;
+    _gps_duty_phase_until = 0;   // wake the GPS now rather than at the end of its nap
+  }
   #else
   EnvironmentSensorManager(){};
   #endif

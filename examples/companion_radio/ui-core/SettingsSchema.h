@@ -477,6 +477,7 @@ static const Setting ALL[] = {
   // TELEM_MODE_*: "Allowed" is the contacts given that permission.
   IDX("Status", "Battery; the two below need it", SEC_TELEMETRY, telemetry_mode_base, 3, optTelemetry, nullptr),
   IDX("Location", nullptr, SEC_TELEMETRY, telemetry_mode_loc, 3, optTelemetry, nullptr),
+  SW("Phone position", "Phone's while GPS sleeps", SEC_TELEMETRY, phone_loc, nullptr),
   IDX("Sensors", nullptr, SEC_TELEMETRY, telemetry_mode_env, 3, optTelemetry, nullptr),
 
   IDX("Path hash size", "Bytes per repeater in a path", SEC_RADIO_ADV, path_hash_mode, 3, optHashSize, nullptr),
@@ -602,7 +603,7 @@ static const struct { uint16_t offset; const char* text; } SHORT_LABELS[] = {
   { NP_OFF(advert_sound_scope), "AD scope" },
   { NP_OFF(manual_add_contacts), "Auto-add" },   { NP_OFF(autoadd_max_hops), " up to" },
   { NP_OFF(advert_loc_policy), "Advert pos" },   { NP_OFF(advert_loc_prec), " precision" },   { NP_OFF(telemetry_mode_base), "Ask status" },
-  { NP_OFF(telemetry_mode_loc), "Ask loc" },     { NP_OFF(telemetry_mode_env), "Ask sens" },
+  { NP_OFF(telemetry_mode_loc), "Ask loc" },     { NP_OFF(phone_loc), "Phone pos" },     { NP_OFF(telemetry_mode_env), "Ask sens" },
   { NP_OFF(path_hash_mode), "Hash size" },       { NP_OFF(multi_acks), "Double ACK" },
   { NP_OFF(cad_enabled), "LBT (CAD)" },          { NP_OFF(interference_threshold), "Interf." },
   { NP_OFF(rx_boosted_gain), "RX boost" },       { NP_OFF(rx_delay_base), "RX delay" },

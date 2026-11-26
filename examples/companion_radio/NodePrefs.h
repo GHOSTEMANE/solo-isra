@@ -615,6 +615,11 @@ struct NodePrefsFields {
   // 2 = ~500 m, 3 = ~1 km.
   static const uint8_t ADV_LOC_PREC_COUNT = 4;
   uint8_t  advert_loc_prec;
+  // Settings > Telemetry > "Phone position" (PhonePos.h): 1 = a position the
+  // phone app sends just before an advert answers location requests while the
+  // GPS naps. RAM only, never in an advert. Acts only while adverts carry no
+  // position; the app is then told they do (policy 2) so that it sends one.
+  uint8_t  phone_loc;
 
   // ── GPIO ───────────────────────────────────────────────────────────────
   // User-assignable GPIO pins (board-specific, see PIN_GPIO1..4 in the
@@ -1018,6 +1023,7 @@ class NodePrefs : public NodePrefsFields, public ConfigSerializer {
     s.def("avg", gps_avg_idx); s.def("trk_shared", track_shared_loc);
     s.def("adv_auto", advert_auto_interval_sec); s.def("adv_prec", advert_loc_prec);
     s.hex("compass", compass_cal); s.def("decl", compass_decl_x10);
+    s.def("phone_loc", phone_loc);
   }
   void shareSolo(Section& s) {
     s.def("en", loc_share_enabled); s.def("tgt", loc_share_target_type);

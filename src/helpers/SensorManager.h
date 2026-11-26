@@ -34,6 +34,11 @@ public:
   // waiting for the next scheduled wake) -- purely a UI cue, e.g. to blink
   // the GPS status icon.
   virtual bool isGpsDutySleeping() const { return false; }
+  // "Phone pos": a position from the phone app (see PhonePos.h), given to
+  // location requests instead of waking the GPS while it is fresh. Kept apart
+  // from node_lat/lon, which feed adverts: it never goes in one.
+  virtual void setPhoneFix(double lat, double lon) { }
+  virtual void clearPhoneFix() { }
   virtual int getAvailableLPPTypes(uint8_t* types, int max_count) const { return 0; }
   virtual bool isGPSDetected() const { return false; }
   // A GPS not heard at the start (a module slow to talk, issue #72): listen

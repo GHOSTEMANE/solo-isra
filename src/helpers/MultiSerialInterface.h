@@ -201,6 +201,9 @@ public:
 
   int replyTarget() const override { return _reply_to; }
   void setReplyTarget(int target) override { _reply_to = target; }
+  bool lastCmdFromBLE() const override {
+    return usable(_reply_to) && _interfaces[_reply_to].type == InterfaceType::Bluetooth;
+  }
 
   // A reply (a code below 0x80) goes back only to the link whose command it
   // answers, so an app on Bluetooth and a tool on USB don't read each other's
