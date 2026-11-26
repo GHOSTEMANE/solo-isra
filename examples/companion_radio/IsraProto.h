@@ -18,11 +18,14 @@ static const uint8_t CMD = 0xE1;   // CMD_ISRA, and the code of its replies and 
 static const uint8_t OP_HELLO        = 0x00;   // host caps <-> firmware caps
 static const uint8_t OP_PHONE_POS    = 0x01;   // host -> firmware: the phone's position
 static const uint8_t OP_POS_REQUEST  = 0x10;   // firmware -> host push: send PHONE_POS
+static const uint8_t OP_SENT_DM      = 0x20;   // queued: a DM composed on the device
+static const uint8_t OP_SENT_CHANNEL = 0x21;   // queued: a channel post composed on the device
+static const uint8_t OP_SENT_STATUS  = 0x22;   // queued: the delivery state of such a DM
 
-static const uint8_t REVISION = 1;
+static const uint8_t REVISION = 2;
 
 // caps (HELLO, u32), the same bits both ways
-static const uint32_t CAP_SENT_MSGS = 1UL << 0;   // reads frames 30/31/32
+static const uint32_t CAP_SENT_MSGS = 1UL << 0;   // reads SENT_DM/SENT_CHANNEL/SENT_STATUS
 static const uint32_t CAP_PHONE_POS = 1UL << 1;   // answers position requests
 static const uint32_t FW_CAPS = CAP_SENT_MSGS | CAP_PHONE_POS;   // what this firmware can do
 
@@ -36,7 +39,7 @@ static const int PHONE_POS_LEN = 19;
 // The caps in effect on each link (host & firmware). Cleared when the BLE link
 // drops and on CMD_APP_START from that link; CMD_DEVICE_QUERY keeps them.
 // Each link's app_target_ver (CMD_DEVICE_QUERY) too, for the frames a host
-// without SENT_MSGS gets instead of 30/31.
+// without SENT_MSGS gets instead of SENT_DM/SENT_CHANNEL.
 struct LinkCaps {
   static const int MAX_LINKS = 4;   // MultiSerialInterface's MAX_INTERFACES
   uint32_t caps[MAX_LINKS] = {};
@@ -94,16 +97,12 @@ struct PosRequestGate {
 };
 
 // ── Messages sent from the device (section 3) ──────────────────────────────
-// Frames 30/31 are queued for every message composed on the device, 32 for a
-// delivery-state change of such a DM. A host with SENT_MSGS reads them as they
-// are; any other gets 30/31 as an ordinary received message ending in a tag
-// (convertSentFrame()), and no 32.
+// SENT_DM/SENT_CHANNEL are queued for every message composed on the device,
+// SENT_STATUS for a delivery-state change of such a DM. A host with SENT_MSGS
+// reads them as they are; any other gets SENT_DM/SENT_CHANNEL as an ordinary
+// received message ending in a tag (convertSentFrame()), and no SENT_STATUS.
 
-static const uint8_t RESP_CONTACT_MSG_SENT = 30;
-static const uint8_t RESP_CHANNEL_MSG_SENT = 31;
-static const uint8_t RESP_SENT_MSG_STATUS  = 32;
-
-// frame 30 [1], frame 32 [11]
+// SENT_DM [2], SENT_STATUS [12]
 static const uint8_t SENT_PENDING   = 0;   // sent, awaiting the ACK
 static const uint8_t SENT_DELIVERED = 1;
 static const uint8_t SENT_RETRYING  = 2;
@@ -115,15 +114,18 @@ static const uint8_t RECV_CHANNEL    = 8;
 static const uint8_t RECV_CONTACT_V3 = 16;
 static const uint8_t RECV_CHANNEL_V3 = 17;
 
-static const int CONTACT_SENT_HDR = 16;   // frame 30: text from [16]
-static const int CHANNEL_SENT_HDR = 11;   // frame 31: text from [11]
-static const int SENT_STATUS_LEN  = 17;
+static const int CONTACT_SENT_HDR = 17;   // SENT_DM: text from [17]
+static const int CHANNEL_SENT_HDR = 12;   // SENT_CHANNEL: text from [12]
+static const int SENT_STATUS_LEN  = 18;
 
 // What a host without SENT_MSGS sees at the end of such a message.
 #define ISRA_SENT_TAG " \xC2\xB7 enviada pelo Wio"   // " · enviada pelo Wio"
 
-inline bool isSentFrame(uint8_t code) {
-  return code == RESP_CONTACT_MSG_SENT || code == RESP_CHANNEL_MSG_SENT || code == RESP_SENT_MSG_STATUS;
+inline bool isSentOp(const uint8_t* f, int len, uint8_t op) {
+  return len >= 2 && f[0] == CMD && f[1] == op;
+}
+inline bool isSentFrame(const uint8_t* f, int len) {
+  return isSentOp(f, len, OP_SENT_DM) || isSentOp(f, len, OP_SENT_CHANNEL) || isSentOp(f, len, OP_SENT_STATUS);
 }
 
 // text (NUL-terminated) into f[i..max), cut at a whole UTF-8 character when
@@ -135,12 +137,13 @@ inline int putText(uint8_t* f, int i, int max, const char* text, int tag_len = 0
   return i + tlen;
 }
 
-// [0] 30, [1] status, [2] attempt, [3] 0, [4..9] recipient prefix,
-// [10] path_len (0xFF), [11] txt_type, [12..15] timestamp, [16..] text
+// [0] 0xE1, [1] 0x20, [2] status, [3] attempt, [4] 0, [5..10] recipient
+// prefix, [11] path_len (0xFF), [12] txt_type, [13..16] timestamp, [17..] text
 inline int buildContactSent(uint8_t* f, int max, const uint8_t* prefix6, uint8_t txt_type, uint32_t ts,
                             const char* text) {
   int i = 0;
-  f[i++] = RESP_CONTACT_MSG_SENT;
+  f[i++] = CMD;
+  f[i++] = OP_SENT_DM;
   f[i++] = SENT_PENDING;
   f[i++] = 0;   // attempt
   f[i++] = 0;
@@ -151,12 +154,13 @@ inline int buildContactSent(uint8_t* f, int max, const uint8_t* prefix6, uint8_t
   return putText(f, i, max, text);
 }
 
-// [0] 31, [1..3] 0, [4] channel, [5] path_len (0xFF), [6] txt_type,
-// [7..10] timestamp, [11..] text: the body only, without "name: "
+// [0] 0xE1, [1] 0x21, [2..4] 0, [5] channel, [6] path_len (0xFF),
+// [7] txt_type, [8..11] timestamp, [12..] text: the body only, without "name: "
 inline int buildChannelSent(uint8_t* f, int max, uint8_t channel_idx, uint8_t txt_type, uint32_t ts,
                             const char* text) {
   int i = 0;
-  f[i++] = RESP_CHANNEL_MSG_SENT;
+  f[i++] = CMD;
+  f[i++] = OP_SENT_CHANNEL;
   f[i++] = 0; f[i++] = 0; f[i++] = 0;
   f[i++] = channel_idx;
   f[i++] = 0xFF;
@@ -165,12 +169,13 @@ inline int buildChannelSent(uint8_t* f, int max, uint8_t channel_idx, uint8_t tx
   return putText(f, i, max, text);
 }
 
-// [0] 32, [1..6] recipient prefix, [7..10] timestamp, [11] status,
-// [12] attempt, [13..16] round trip ms (delivered), else 0
+// [0] 0xE1, [1] 0x22, [2..7] recipient prefix, [8..11] timestamp, [12] status,
+// [13] attempt, [14..17] round trip ms (delivered), else 0
 inline int buildSentStatus(uint8_t* f, const uint8_t* prefix6, uint32_t ts, uint8_t status, uint8_t attempt,
                            uint32_t rtt_ms) {
   int i = 0;
-  f[i++] = RESP_SENT_MSG_STATUS;
+  f[i++] = CMD;
+  f[i++] = OP_SENT_STATUS;
   memcpy(&f[i], prefix6, 6); i += 6;
   memcpy(&f[i], &ts, 4); i += 4;
   f[i++] = status;
@@ -179,41 +184,41 @@ inline int buildSentStatus(uint8_t* f, const uint8_t* prefix6, uint32_t ts, uint
   return i;
 }
 
-// A status change for a frame 30 still in the queue is written into it
-// ([1] status, [2] attempt) instead of queuing a 32. The DM is found by the
-// first prefix_len bytes of the recipient's key and its timestamp. True when
-// this frame is that one.
+// A status change for a SENT_DM still in the queue is written into it
+// ([2] status, [3] attempt) instead of queuing a SENT_STATUS. The DM is found
+// by the first prefix_len bytes of the recipient's key and its timestamp.
+// True when this frame is that one.
 inline bool patchSentFrame(uint8_t* f, int len, const uint8_t* prefix, int prefix_len, uint32_t ts,
                            uint8_t status, uint8_t attempt) {
-  if (len < CONTACT_SENT_HDR || f[0] != RESP_CONTACT_MSG_SENT) return false;
-  if (memcmp(&f[4], prefix, prefix_len) != 0 || memcmp(&f[12], &ts, 4) != 0) return false;
-  f[1] = status;
-  f[2] = attempt;
+  if (len < CONTACT_SENT_HDR || !isSentOp(f, len, OP_SENT_DM)) return false;
+  if (memcmp(&f[5], prefix, prefix_len) != 0 || memcmp(&f[13], &ts, 4) != 0) return false;
+  f[2] = status;
+  f[3] = attempt;
   return true;
 }
 
-// A frame 30/31 as an ordinary received message, for a host without SENT_MSGS:
+// A SENT_DM/SENT_CHANNEL as an ordinary received message, for a host without SENT_MSGS:
 // 16/17 when its app_target_ver is 3 or more, else 7/8; the text ends in the
-// tag, and a channel post reads "name: text" as it does on air. A 32 (or
-// anything else) gives 0: not for this host.
+// tag, and a channel post reads "name: text" as it does on air. A SENT_STATUS
+// (or anything else) gives 0: not for this host.
 inline int convertSentFrame(const uint8_t* in, int len, uint8_t* out, int max, uint8_t app_ver,
                             const char* node_name) {
   static const char TAG[] = ISRA_SENT_TAG;
   const int tag_len = (int)sizeof(TAG) - 1;
   char text[256];
   int i = 0;
-  if (in[0] == RESP_CONTACT_MSG_SENT && len >= CONTACT_SENT_HDR) {
+  if (isSentOp(in, len, OP_SENT_DM) && len >= CONTACT_SENT_HDR) {
     int n = len - CONTACT_SENT_HDR;
     if (n > (int)sizeof(text) - 1) n = sizeof(text) - 1;
     memcpy(text, &in[CONTACT_SENT_HDR], n);
     text[n] = 0;
     if (app_ver >= 3) { out[i++] = RECV_CONTACT_V3; out[i++] = 0; out[i++] = 0; out[i++] = 0; }
     else out[i++] = RECV_CONTACT;
-    memcpy(&out[i], &in[4], 6); i += 6;   // filed under the recipient's chat
-    out[i++] = in[10];                    // path_len
-    out[i++] = in[11];                    // txt_type
-    memcpy(&out[i], &in[12], 4); i += 4;  // timestamp
-  } else if (in[0] == RESP_CHANNEL_MSG_SENT && len >= CHANNEL_SENT_HDR) {
+    memcpy(&out[i], &in[5], 6); i += 6;   // filed under the recipient's chat
+    out[i++] = in[11];                    // path_len
+    out[i++] = in[12];                    // txt_type
+    memcpy(&out[i], &in[13], 4); i += 4;  // timestamp
+  } else if (isSentOp(in, len, OP_SENT_CHANNEL) && len >= CHANNEL_SENT_HDR) {
     int n = len - CHANNEL_SENT_HDR;
     int at = snprintf(text, sizeof(text), "%s: ", node_name ? node_name : "");
     if (at < 0) at = 0;
@@ -223,10 +228,10 @@ inline int convertSentFrame(const uint8_t* in, int len, uint8_t* out, int max, u
     text[at + n] = 0;
     if (app_ver >= 3) { out[i++] = RECV_CHANNEL_V3; out[i++] = 0; out[i++] = 0; out[i++] = 0; }
     else out[i++] = RECV_CHANNEL;
-    out[i++] = in[4];                     // channel
-    out[i++] = in[5];                     // path_len
-    out[i++] = in[6];                     // txt_type
-    memcpy(&out[i], &in[7], 4); i += 4;   // timestamp
+    out[i++] = in[5];                     // channel
+    out[i++] = in[6];                     // path_len
+    out[i++] = in[7];                     // txt_type
+    memcpy(&out[i], &in[8], 4); i += 4;   // timestamp
   } else {
     return 0;
   }
@@ -235,8 +240,8 @@ inline int convertSentFrame(const uint8_t* in, int len, uint8_t* out, int max, u
   return i + tag_len;
 }
 
-// The DMs composed on the device that still wait for their ACK: where frame
-// 32 and the live ACK push find them. The key is the recipient's prefix and
+// The DMs composed on the device that still wait for their ACK: where
+// SENT_STATUS and the live ACK push find them. The key is the recipient's prefix and
 // the timestamp (a resend keeps it, while its ACK code changes).
 struct SentDmTable {
   static const int SIZE = 8;

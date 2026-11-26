@@ -113,9 +113,9 @@ struct DiscoverResult {
 class MyMesh : public BaseChatMesh, public DataStoreHost {
 public:
   // isra (docs/isra-protocol.md, section 3): a message composed on the device
-  // is handed to the phone app too, as frame 30/31 (or, to an app that doesn't
-  // read those, as a received one with a tag), and a DM's delivery state as it
-  // changes (frame 32, isra::SENT_*). Only the app's queue (RAM, the same slots
+  // is handed to the phone app too, as SENT_DM/SENT_CHANNEL (or, to an app that
+  // doesn't read those, as a received one with a tag), and a DM's delivery state
+  // as it changes (SENT_STATUS, isra::SENT_*). Only the app's queue (RAM, the same slots
   // as received messages): nothing on air, nothing on flash.
   void queueSentDM(const ContactInfo &to, uint32_t ts, const char *text, bool ack_expected);
   void queueSentChannel(uint8_t channel_idx, uint32_t ts, const char *text);

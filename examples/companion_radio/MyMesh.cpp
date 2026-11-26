@@ -248,7 +248,7 @@ void MyMesh::updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, co
 
 bool MyMesh::Frame::isChannelMsg() const {
   return buf[0] == RESP_CODE_CHANNEL_MSG_RECV || buf[0] == RESP_CODE_CHANNEL_MSG_RECV_V3 ||
-         buf[0] == RESP_CODE_CHANNEL_DATA_RECV || buf[0] == isra::RESP_CHANNEL_MSG_SENT;
+         buf[0] == RESP_CODE_CHANNEL_DATA_RECV || isra::isSentOp(buf, len, isra::OP_SENT_CHANNEL);
 }
 
 void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
@@ -553,7 +553,7 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
 }
 
 // isra: a message composed on the device goes into the app's queue too (RAM
-// only: nothing on air, nothing on flash), as frame 30/31; deliverSent() hands
+// only: nothing on air, nothing on flash), as SENT_DM/SENT_CHANNEL; deliverSent() hands
 // it to each host as it reads it. docs/isra-protocol.md, section 3.
 void MyMesh::queueSentDM(const ContactInfo &to, uint32_t ts, const char *text, bool ack_expected) {
   uint8_t f[MAX_FRAME_SIZE];
@@ -589,7 +589,7 @@ void MyMesh::onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, 
   } else if (status == isra::SENT_RETRYING) {
     e->sent_ms = now;
   }
-  // still queued as frame 30: written into it, else a frame 32
+  // still queued as SENT_DM: written into it, else a SENT_STATUS
   bool patched = false;
   for (int i = 0; i < offline_queue_len && !patched; i++) {
     patched = isra::patchSentFrame(offline_queue[i].buf, offline_queue[i].len, e->prefix, 6, ts, status, attempt);
@@ -602,9 +602,9 @@ void MyMesh::onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, 
   if (status == isra::SENT_DELIVERED || status == isra::SENT_FAILED) e->used = false;
 }
 
-// A frame 30/31/32 taken off the queue goes to each link as its host reads it:
-// as it is with SENT_MSGS, else 30/31 as a received message with the tag and
-// 32 not at all. True when the link that asked got something.
+// A SENT_DM/SENT_CHANNEL/SENT_STATUS taken off the queue goes to each link as
+// its host reads it: as it is with SENT_MSGS, else SENT_DM/SENT_CHANNEL as a
+// received message with the tag and SENT_STATUS not at all. True when the link that asked got something.
 bool MyMesh::deliverSent(const uint8_t *frame, int len, int asked) {
   uint8_t conv[MAX_FRAME_SIZE];
   bool answered = false;
@@ -2189,11 +2189,11 @@ void MyMesh::handleCmdFrame(size_t len) {
     bool answered = false;
     // Taken off the queue for good: every link gets it (an app on Bluetooth
     // and one on USB), as before replies went only to the one that asked. A
-    // frame the asking host can't read (a 32 without SENT_MSGS) is skipped
-    // for the next one.
+    // frame the asking host can't read (a SENT_STATUS without SENT_MSGS) is
+    // skipped for the next one.
     const int asked = _serial->replyTarget();
     while (!answered && (out_len = getFromOfflineQueue(out_frame)) > 0) {
-      if (isra::isSentFrame(out_frame[0])) {
+      if (isra::isSentFrame(out_frame, out_len)) {
         answered = deliverSent(out_frame, out_len, asked);
       } else {
         _serial->setReplyTarget(-1);
