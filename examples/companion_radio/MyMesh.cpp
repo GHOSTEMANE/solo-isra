@@ -1822,7 +1822,10 @@ void MyMesh::handleCmdFrame(size_t len) {
     //  cmd_frame[1..7]  reserved future
     cmd_frame[len] = 0; // null-terminate the app name (cmd_frame[8..]) for the debug line
     MESH_DEBUG_PRINTLN("App %s connected", (char *)&cmd_frame[8]);
-    _link_caps.clear(_serial->replyTarget());   // a new session: the host says again what it can do
+    // USB has no disconnect event, so there a new APP_START is a new session and the
+    // host says again what it can do. Over BLE the caps last until the link drops:
+    // apps send APP_START again mid-session (after settings writes, refreshes).
+    if (!_serial->linkIsBLE(_serial->replyTarget())) _link_caps.clear(_serial->replyTarget());
 
     _iter_started = false; // stop any left-over ContactsIterator
     int i = 0;
