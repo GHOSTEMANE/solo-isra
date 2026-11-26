@@ -2943,19 +2943,10 @@ void MyMesh::handleIsraCmd(size_t len) {
     memcpy(&host, &cmd_frame[2], 4);
     trackLink(link);   // a HELLO belongs to the connection it came on
     const uint32_t caps = _link_caps.set(link, host);
-    int i = 0;
-    out_frame[i++] = isra::CMD;
-    out_frame[i++] = isra::OP_HELLO;
-    const uint32_t fw = isra::FW_CAPS;
-    memcpy(&out_frame[i], &fw, 4);
-    i += 4;
-    out_frame[i++] = isra::REVISION;
-    uint8_t state = 0;
-    if (_prefs.phone_loc) state |= isra::STATE_PHONE_LOC;
-    if (sensors.isGpsEnabled()) state |= isra::STATE_GPS_ON;
-    if (sensors.gpsDutySleepSec() > 0) state |= isra::STATE_GPS_DUTY;
-    out_frame[i++] = state;
+    const uint8_t state = israStateFlags();
+    const int i = isra::buildHelloReply(out_frame, state, _prefs.advert_loc_policy);
     _serial->writeFrameTo(link, out_frame, i);
+    _state_push.told(link, state, _prefs.advert_loc_policy, millis());   // no STATE right after it
     // once right after a HELLO that sets the cap, then by israLoop()'s rules
     if ((caps & isra::CAP_PHONE_POS) && phonePosUsable() && pushPositionRequest(link)) _pos_req.mark(millis());
   } else if (op == isra::OP_PHONE_POS) {
@@ -2999,6 +2990,15 @@ void MyMesh::trackLink(int link) {
   _link_caps.track(link, _serial->linkIsBLE(link), _serial->linkConnected(link), _serial->linkConnectCount(link));
 }
 
+// HELLO reply [7] / STATE [2]
+uint8_t MyMesh::israStateFlags() {
+  uint8_t state = 0;
+  if (_prefs.phone_loc) state |= isra::STATE_PHONE_LOC;
+  if (sensors.isGpsEnabled()) state |= isra::STATE_GPS_ON;
+  if (sensors.gpsDutySleepSec() > 0) state |= isra::STATE_GPS_DUTY;
+  return state;
+}
+
 bool MyMesh::linkHas(int link, uint32_t cap) {
   trackLink(link);
   return _link_caps.has(link, cap);
@@ -3012,6 +3012,19 @@ void MyMesh::israLoop() {
     uint32_t age = 0;
     const bool have = sensors.phoneFixAge(age);
     if (isra::positionWanted(have, age, sensors.gpsDutySleepSec()) && pushPositionRequest()) _pos_req.mark(millis());
+  }
+  // STATE to every host with caps whose last word on the state is stale
+  if (_link_caps.any(isra::FW_CAPS)) {
+    const uint8_t state = israStateFlags();
+    const uint8_t policy = _prefs.advert_loc_policy;
+    const uint32_t now = millis();
+    for (int i = 0; i < _serial->linkCount(); i++) {
+      if (!_link_caps.has(i, isra::FW_CAPS) || !_serial->linkConnected(i)) continue;
+      if (!_state_push.due(i, state, policy, now)) continue;
+      const uint8_t f[isra::STATE_LEN] = { isra::CMD, isra::OP_STATE, state, policy };
+      _serial->writeFrameTo(i, f, sizeof(f));
+      _state_push.told(i, state, policy, now);
+    }
   }
 }
 

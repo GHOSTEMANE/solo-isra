@@ -717,6 +717,7 @@ private:
   bool deliverSent(const uint8_t *frame, int len, int asked);
   void trackLink(int link);
   bool linkHas(int link, uint32_t cap);
+  uint8_t israStateFlags();
   void israLoop();
   bool cliRadioCommand(const char* command, char* reply, int n);
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
@@ -894,6 +895,7 @@ private:
   uint8_t cmd_frame[MAX_FRAME_SIZE + 1];
   isra::LinkCaps _link_caps;        // what the host on each link turned on (HELLO)
   isra::PosRequestGate _pos_req;    // POSITION REQUEST pushes, once a minute at most
+  isra::StatePush _state_push;      // what each link was last told of the device state
   isra::SentDmTable _sent_dms;      // DMs composed on the device waiting for their ACK
   uint8_t out_frame[MAX_FRAME_SIZE + 1];
   CayenneLPP telemetry;

@@ -248,8 +248,9 @@ public:
   // Send a DM composed on the device and file it (with end-to-end ACK tracking
   // and auto-resend) into the history. False if it couldn't be sent.
   bool sendDirectText(const ContactInfo& to, const char* text) {
-    // unique: the same text to several contacts in one second has one ACK code
-    uint32_t send_ts = rtc_clock.getCurrentTimeUnique();
+    // unique: the same text to several contacts in one second has one ACK code;
+    // odd: never the ACK code of the app's own DM (even) with the same text
+    uint32_t send_ts = isra::deviceDmTime(rtc_clock);
     uint32_t expected_ack = 0, est_timeout = 0;
     if (the_mesh.sendMessage(to, send_ts, 0, text, expected_ack, est_timeout) <= 0) return false;
     uint32_t tag = 0, deadline = 0;

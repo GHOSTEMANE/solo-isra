@@ -6,6 +6,7 @@
 // the position request's rate limit, the device-sent message frames (revision
 // 2, under 0xE1) and the queue pressure rules.
 #include "../../examples/companion_radio/IsraProto.h"
+#include <MeshCore.h>
 
 using namespace isra;
 
@@ -245,6 +246,117 @@ TEST(SentFrames, OnlyTheseAreSentFrames) {
 
 TEST(Hello, RevisionTwo) {
   EXPECT_EQ(REVISION, 2);
+}
+
+TEST(Hello, ReplyEndsWithTheAdvertPolicy) {
+  uint8_t f[32];
+  memset(f, 0xAA, sizeof(f));
+  const int n = buildHelloReply(f, STATE_PHONE_LOC | STATE_GPS_DUTY, 2);
+  EXPECT_EQ(n, HELLO_REPLY_LEN);
+  EXPECT_EQ(n, 9);
+  EXPECT_EQ(f[0], CMD);
+  EXPECT_EQ(f[1], OP_HELLO);
+  uint32_t fw;
+  memcpy(&fw, &f[2], 4);
+  EXPECT_EQ(fw, FW_CAPS);
+  EXPECT_EQ(f[6], REVISION);
+  EXPECT_EQ(f[7], STATE_PHONE_LOC | STATE_GPS_DUTY);
+  EXPECT_EQ(f[8], 2);
+  EXPECT_EQ(f[9], 0xAA);   // nothing past it
+}
+
+// ── STATE push ──────────────────────────────────────────────────────────────
+
+TEST(StatePush, NothingRightAfterTheHello) {
+  StatePush p;
+  p.told(0, STATE_GPS_ON, 0, 5000);
+  EXPECT_FALSE(p.due(0, STATE_GPS_ON, 0, 5000));
+  EXPECT_FALSE(p.due(0, STATE_GPS_ON, 0, 60000));   // nothing changed
+}
+
+TEST(StatePush, AChangeOfEitherValue) {
+  StatePush p;
+  p.told(0, STATE_GPS_ON, 0, 5000);
+  EXPECT_TRUE(p.due(0, STATE_GPS_ON | STATE_GPS_DUTY, 0, 7000));
+  EXPECT_TRUE(p.due(0, STATE_GPS_ON, 1, 7000));
+}
+
+TEST(StatePush, OnceASecondAtMost) {
+  StatePush p;
+  p.told(0, 0, 0, 5000);                         // HELLO reply
+  EXPECT_FALSE(p.due(0, STATE_PHONE_LOC, 0, 5999));
+  EXPECT_TRUE(p.due(0, STATE_PHONE_LOC, 0, 6000));
+  p.told(0, STATE_PHONE_LOC, 0, 6000);           // STATE pushed
+  EXPECT_FALSE(p.due(0, STATE_PHONE_LOC, 0, 6500));
+  EXPECT_FALSE(p.due(0, 0, 0, 6500));            // changed back: wait the second out
+  EXPECT_TRUE(p.due(0, 0, 0, 7000));
+}
+
+TEST(StatePush, PerLink) {
+  StatePush p;
+  p.told(0, 0, 0, 5000);
+  p.told(1, STATE_GPS_ON, 0, 5000);
+  EXPECT_TRUE(p.due(0, STATE_GPS_ON, 0, 6000));
+  EXPECT_FALSE(p.due(1, STATE_GPS_ON, 0, 6000));
+  EXPECT_FALSE(p.due(-1, STATE_GPS_ON, 0, 6000));
+  EXPECT_FALSE(p.due(LinkCaps::MAX_LINKS, STATE_GPS_ON, 0, 6000));
+}
+
+TEST(StatePush, RightAcrossAMillisWrap) {
+  StatePush p;
+  p.told(0, 0, 0, 0xFFFFFF00u);
+  EXPECT_FALSE(p.due(0, STATE_GPS_ON, 0, 0x00000010u));   // 0x110 ms later
+  EXPECT_TRUE(p.due(0, STATE_GPS_ON, 0, 0x000002F0u));    // 0x3F0 ms later
+}
+
+// ── device-sent DM timestamps ───────────────────────────────────────────────
+
+struct FakeClock : mesh::RTCClock {
+  uint32_t now = 0;
+  uint32_t getCurrentTime() override { return now; }
+  void setCurrentTime(uint32_t t) override { now = t; }
+};
+
+TEST(DeviceDmTime, OddFromAnEvenSecond) {
+  FakeClock c;
+  c.now = 1000;
+  EXPECT_EQ(deviceDmTime(c), 1001u);
+  EXPECT_EQ(c.getCurrentTimeUnique(), 1002u);   // the unique counter moved past it
+}
+
+TEST(DeviceDmTime, AnOddSecondAsItIs) {
+  FakeClock c;
+  c.now = 1001;
+  EXPECT_EQ(deviceDmTime(c), 1001u);
+}
+
+TEST(DeviceDmTime, UniqueOddAndIncreasingInTheSameSecond) {
+  FakeClock c;
+  c.now = 2000;
+  uint32_t prev = 0;
+  for (int k = 0; k < 6; k++) {
+    const uint32_t t = deviceDmTime(c);
+    EXPECT_EQ(t & 1, 1u);
+    EXPECT_GT(t, prev);
+    prev = t;
+  }
+  EXPECT_EQ(prev, 2011u);   // 2001, 2003, ... 2011
+}
+
+TEST(DeviceDmTime, StillUniqueWithOtherCallersInBetween) {
+  FakeClock c;
+  c.now = 3000;
+  const uint32_t a = deviceDmTime(c);           // 3001
+  const uint32_t other = c.getCurrentTimeUnique();   // a channel post, say: 3002
+  const uint32_t b = deviceDmTime(c);           // 3003
+  EXPECT_EQ(a, 3001u);
+  EXPECT_EQ(other, 3002u);
+  EXPECT_EQ(b, 3003u);
+  c.now = 3010;                                 // the clock caught up
+  EXPECT_EQ(deviceDmTime(c), 3011u);
+  c.now = 3013;
+  EXPECT_EQ(deviceDmTime(c), 3013u);
+  EXPECT_EQ(deviceDmTime(c), 3015u);            // same clock value again
 }
 
 // ── status written into a queued SENT_DM ────────────────────────────────────

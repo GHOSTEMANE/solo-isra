@@ -18,6 +18,7 @@ static const uint8_t CMD = 0xE1;   // CMD_ISRA, and the code of its replies and 
 static const uint8_t OP_HELLO        = 0x00;   // host caps <-> firmware caps
 static const uint8_t OP_PHONE_POS    = 0x01;   // host -> firmware: the phone's position
 static const uint8_t OP_POS_REQUEST  = 0x10;   // firmware -> host push: send PHONE_POS
+static const uint8_t OP_STATE        = 0x11;   // firmware -> host push: state flags, advert policy
 static const uint8_t OP_SENT_DM      = 0x20;   // queued: a DM composed on the device
 static const uint8_t OP_SENT_CHANNEL = 0x21;   // queued: a channel post composed on the device
 static const uint8_t OP_SENT_STATUS  = 0x22;   // queued: the delivery state of such a DM
@@ -35,6 +36,23 @@ static const uint8_t STATE_GPS_ON    = 0x02;   // GPS master is on
 static const uint8_t STATE_GPS_DUTY  = 0x04;   // GPS power saving (GPS pwr) is on
 
 static const int PHONE_POS_LEN = 19;
+static const int HELLO_REPLY_LEN = 9;
+static const int STATE_LEN = 4;
+
+// HELLO reply: [0] 0xE1, [1] 0x00, [2..5] firmware caps, [6] revision,
+// [7] device state flags, [8] advert location policy
+inline int buildHelloReply(uint8_t* f, uint8_t state, uint8_t policy) {
+  int i = 0;
+  f[i++] = CMD;
+  f[i++] = OP_HELLO;
+  const uint32_t fw = FW_CAPS;
+  memcpy(&f[i], &fw, 4);
+  i += 4;
+  f[i++] = REVISION;
+  f[i++] = state;
+  f[i++] = policy;
+  return i;
+}
 
 // The caps in effect on each link (host & firmware). Cleared when the BLE link
 // drops and on CMD_APP_START from that link; CMD_DEVICE_QUERY keeps them.
@@ -104,6 +122,36 @@ struct PosRequestGate {
   bool due(uint32_t now_ms) const { return !sent || (uint32_t)(now_ms - last_ms) >= MIN_GAP_MS; }
   void mark(uint32_t now_ms) { last_ms = now_ms; sent = true; }
 };
+
+// STATE push: to each link with caps, when the state flags or the advert
+// policy differ from what that link was last told (HELLO reply or STATE), once
+// a second at most per link.
+struct StatePush {
+  static const uint32_t MIN_GAP_MS = 1000;
+  uint8_t  flags[LinkCaps::MAX_LINKS] = {};
+  uint8_t  policy[LinkCaps::MAX_LINKS] = {};
+  uint32_t last_ms[LinkCaps::MAX_LINKS] = {};
+
+  void told(int link, uint8_t f, uint8_t p, uint32_t now_ms) {
+    if (!LinkCaps::valid(link)) return;
+    flags[link] = f; policy[link] = p; last_ms[link] = now_ms;
+  }
+  // Unsigned subtraction: right across a millis() wrap.
+  bool due(int link, uint8_t f, uint8_t p, uint32_t now_ms) const {
+    return LinkCaps::valid(link) && (f != flags[link] || p != policy[link]) &&
+           (uint32_t)(now_ms - last_ms[link]) >= MIN_GAP_MS;
+  }
+};
+
+// A device-sent DM's timestamp: unique and odd (a host with SENT_MSGS stamps
+// its own even, so the two never share an ACK code). Moved up by taking the
+// clock's next unique value, so its unique counter stays past the one used.
+template <class C>
+inline uint32_t deviceDmTime(C& clock) {
+  uint32_t t = clock.getCurrentTimeUnique();
+  while ((t & 1) == 0) t = clock.getCurrentTimeUnique();
+  return t;
+}
 
 // ── Messages sent from the device (section 3) ──────────────────────────────
 // SENT_DM/SENT_CHANNEL are queued for every message composed on the device,
