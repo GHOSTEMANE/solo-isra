@@ -260,6 +260,7 @@ public:
     }
     history.storeDMMsg(to.id.pub_key, true, text, tag, deadline, tag ? send_ts : 0,
                        _prefs ? _prefs->dm_resend_count : 0);
+    the_mesh.mirrorSentDM(to, send_ts, text);
     return true;
   }
 
@@ -268,8 +269,10 @@ public:
   bool sendChannelText(uint8_t channel_idx, const char* text) {
     ChannelDetails ch;
     if (!the_mesh.getChannel(channel_idx, ch)) return false;
-    if (!the_mesh.sendGroupMessage(rtc_clock.getCurrentTime(), ch.channel,
+    uint32_t send_ts = rtc_clock.getCurrentTime();
+    if (!the_mesh.sendGroupMessage(send_ts, ch.channel,
                                    the_mesh.getNodeName(), text, strlen(text))) return false;
+    the_mesh.mirrorSentChannel(channel_idx, send_ts, text);
     char entry[MSG_TEXT_BUF];
     snprintf(entry, sizeof(entry), "Me: %s", text);
     int pos = addChannelMsg(channel_idx, entry, 0, nullptr, 0, true);

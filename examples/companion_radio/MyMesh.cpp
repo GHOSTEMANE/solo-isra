@@ -552,6 +552,49 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
   }
 }
 
+// The tag a mirrored message ends with. The text is cut first (never in the
+// middle of a UTF-8 character) so the tag always fits.
+#define MIRROR_TAG " \xC2\xB7 enviada pelo Wio"   // " · enviada pelo Wio"
+
+static int mirrorText(uint8_t *f, int i, const char *text) {
+  const int tag_len = (int)strlen(MIRROR_TAG);
+  int tlen = strlen(text);
+  if (i + tlen + tag_len > MAX_FRAME_SIZE) tlen = mesh::validUtf8PrefixLength(text, MAX_FRAME_SIZE - i - tag_len);
+  memcpy(&f[i], text, tlen); i += tlen;
+  memcpy(&f[i], MIRROR_TAG, tag_len); i += tag_len;
+  return i;
+}
+
+void MyMesh::mirrorSentDM(const ContactInfo &to, uint32_t ts, const char *text) {
+  uint8_t f[MAX_FRAME_SIZE];
+  int i = 0;
+  if (app_target_ver >= 3) { f[i++] = RESP_CODE_CONTACT_MSG_RECV_V3; f[i++] = 0; f[i++] = 0; f[i++] = 0; }
+  else f[i++] = RESP_CODE_CONTACT_MSG_RECV;
+  memcpy(&f[i], to.id.pub_key, 6); i += 6;   // filed under the recipient's chat
+  f[i++] = 0xFF;                              // direct, no path
+  f[i++] = TXT_TYPE_PLAIN;
+  memcpy(&f[i], &ts, 4); i += 4;
+  i = mirrorText(f, i, text);
+  addToOfflineQueue(f, i);
+  if (_serial->isConnected()) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
+}
+
+void MyMesh::mirrorSentChannel(uint8_t channel_idx, uint32_t ts, const char *text) {
+  uint8_t f[MAX_FRAME_SIZE];
+  char line[MAX_FRAME_SIZE];
+  snprintf(line, sizeof(line), "%s: %s", getNodeName(), text);   // as a channel post reads on air
+  int i = 0;
+  if (app_target_ver >= 3) { f[i++] = RESP_CODE_CHANNEL_MSG_RECV_V3; f[i++] = 0; f[i++] = 0; f[i++] = 0; }
+  else f[i++] = RESP_CODE_CHANNEL_MSG_RECV;
+  f[i++] = channel_idx;
+  f[i++] = 0xFF;
+  f[i++] = TXT_TYPE_PLAIN;
+  memcpy(&f[i], &ts, 4); i += 4;
+  i = mirrorText(f, i, line);
+  addToOfflineQueue(f, i);
+  if (_serial->isConnected()) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
+}
+
 bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
   // APC: a channel/flood packet we originated, heard back from a repeater, is
   // positive feedback on the repeater link — sample its SNR. This is the only

@@ -111,6 +111,12 @@ struct DiscoverResult {
 
 class MyMesh : public BaseChatMesh, public DataStoreHost {
 public:
+  // Own build: a message composed on the device is also handed to the phone
+  // app, as if received, with a tag, so the app's history has both sides.
+  // Only the app's queue (RAM, the same slots as received messages): nothing
+  // goes on air, nothing is written to flash, the device history is untouched.
+  void mirrorSentDM(const ContactInfo &to, uint32_t ts, const char *text);
+  void mirrorSentChannel(uint8_t channel_idx, uint32_t ts, const char *text);
   // Everything MyMesh tells the on-device UI goes through this one interface
   // (set with setListener()); MyMesh itself has no UI concepts. The first
   // block mirrors upstream meshcore-dev/MeshCore's MyMesh::Listener (PR #3431
