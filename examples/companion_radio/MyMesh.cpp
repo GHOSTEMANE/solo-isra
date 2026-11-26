@@ -3157,15 +3157,16 @@ void MyMesh::loop() {
 
   tickLocFix();
 
-  // "Phone pos": a held position no advert followed was typed in. The phone's
-  // goes with the Bluetooth link (a held one too: it may be the phone's, and
-  // that is never saved), or when the setting is turned off.
+  // "Phone pos": a held position no advert followed was typed in. With the
+  // Bluetooth link gone, a held one is dropped (it may be the phone's, never
+  // saved) and the phone's lasts one GPS cycle; turning the setting off ends it.
   if (_phone_hold.expired(millis())) savePhoneHoldAsTyped();
   if (!_serial->isBLEConnected()) {
     _phone_hold.clear();
-    sensors.clearPhoneFix();
+    sensors.dropPhoneLink();
     _policy_masked = false;
-  } else if (!phonePosActive()) {
+  }
+  if (!phonePosActive()) {
     if (_phone_hold.held) savePhoneHoldAsTyped();
     sensors.clearPhoneFix();
   }

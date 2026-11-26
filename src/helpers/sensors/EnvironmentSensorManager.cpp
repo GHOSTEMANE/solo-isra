@@ -1001,7 +1001,7 @@ void EnvironmentSensorManager::gpsDutyCycleLoop() {
   if (_gps_fix_seen && (uint32_t)(millis() - _gps_last_fix_ms) >= gpsFixWindowMs()) _gps_fix_seen = false;
   // the phone's position going stale wakes the GPS at once (a fix still takes
   // its time, and indoors may not come)
-  if (_phone_fix_seen && (uint32_t)(millis() - _phone_fix_ms) >= gpsFixWindowMs()) {
+  if (_phone_fix_seen && (uint32_t)(millis() - _phone_fix_ms) >= phoneFixWindowMs()) {
     _phone_fix_seen = false;
     _gps_duty_phase_until = 0;
   }
@@ -1017,7 +1017,7 @@ void EnvironmentSensorManager::gpsDutyCycleLoop() {
 
   uint32_t now = millis();
   if (!gps_active) {
-    if (phoneFixFresh()) return;   // the phone's position stands in for a fix
+    if (phoneFixFresh() && !_phone_unlinked) return;   // the phone's position stands in for a fix
     // sleeping -- wake up once the sleep window has elapsed
     if (_gps_duty_phase_until == 0 || (int32_t)(now - _gps_duty_phase_until) >= 0) {
       start_gps();
@@ -1060,10 +1060,16 @@ uint32_t EnvironmentSensorManager::gpsFixWindowMs() const {
 }
 
 // The phone's position (SensorManager::setPhoneFix), with the GPS switched on
-// by the user and duty-cycling, younger than a receiver fix may be.
+// by the user and duty-cycling: as old as a receiver fix may be while the phone
+// is connected; once it has gone, one GPS cycle from when it came in.
+uint32_t EnvironmentSensorManager::phoneFixWindowMs() const {
+  if (_phone_unlinked) return gps_duty_sleep_sec * 1000UL + GPS_DUTY_ACQUIRE_TIMEOUT_MS;
+  return gpsFixWindowMs();
+}
+
 bool EnvironmentSensorManager::phoneFixFresh() const {
   if (!gps_master_enabled || gps_duty_sleep_sec == 0 || !_phone_fix_seen) return false;
-  return (uint32_t)(millis() - _phone_fix_ms) < gpsFixWindowMs();
+  return (uint32_t)(millis() - _phone_fix_ms) < phoneFixWindowMs();
 }
 
 bool EnvironmentSensorManager::gpsFixFresh() const {

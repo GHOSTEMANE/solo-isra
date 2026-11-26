@@ -39,6 +39,9 @@ public:
   // from node_lat/lon, which feed adverts: it never goes in one.
   virtual void setPhoneFix(double lat, double lon) { }
   virtual void clearPhoneFix() { }
+  // The phone went off Bluetooth: its position stays only as long as one GPS
+  // cycle from when it came in, and the GPS is woken for a fix now.
+  virtual void dropPhoneLink() { }
   virtual int getAvailableLPPTypes(uint8_t* types, int max_count) const { return 0; }
   virtual bool isGPSDetected() const { return false; }
   // A GPS not heard at the start (a module slow to talk, issue #72): listen

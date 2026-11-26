@@ -131,8 +131,10 @@ nodes aren't added until you make room.
 - **Phone pos** (Phone position): with **GPS pwr** saving power and **Advert
   pos** off, the phone app's position answers location requests in place of
   a GPS fix, and the GPS is not woken for one while it is fresh: younger than
-  two sleep periods plus two minutes, and only while the phone stays
-  connected over Bluetooth. Indoors the phone still knows where it is.
+  two sleep periods plus two minutes while the phone stays connected over
+  Bluetooth; once it disconnects, one sleep period plus a minute from when it
+  came in, and the GPS is woken for a fix at once (a fix replaces it). Indoors
+  the phone still knows where it is.
   - The app sends it just before an advert you send from it (location source
     on the phone, auto-update and sharing on), so send an advert from the app,
     or from a shortcut, to refresh it. Choosing the phone as source in the app
@@ -143,8 +145,8 @@ nodes aren't added until you make room.
   - Kept in memory only, never in an advert and never saved; sent with
     altitude 0. A position followed by no advert within 10 s was typed in,
     and is saved as before (and never given out).
-  - When it goes stale or the phone disconnects, the GPS is woken at once, but
-    there is no position until it has a fix. While the phone's position
+  - When it goes stale, the GPS is woken at once, but there is no position
+    until it has a fix. While the phone's position
     stands in, the device's own position (screens, `{loc}`) is not updated.
   - With the GPS switched off no position is given at all.
 - **BT PIN**: the six-digit Bluetooth pairing PIN. Leave it empty for a new

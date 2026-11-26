@@ -64,7 +64,9 @@ protected:
   double   _phone_lat = 0, _phone_lon = 0;
   uint32_t _phone_fix_ms = 0;
   bool     _phone_fix_seen = false;
+  bool     _phone_unlinked = false;   // the phone went off Bluetooth since
   bool     phoneFixFresh() const;
+  uint32_t phoneFixWindowMs() const;
   void gpsDutyCycleLoop();
   void start_gps();
   void stop_gps();
@@ -91,11 +93,18 @@ public:
   void setPhoneFix(double lat, double lon) override {
     if (lat == 0.0 && lon == 0.0) return;
     _phone_lat = lat; _phone_lon = lon; _phone_fix_ms = millis(); _phone_fix_seen = true;
+    _phone_unlinked = false;
   }
   void clearPhoneFix() override {
     if (!_phone_fix_seen) return;
     _phone_fix_seen = false;
+    _phone_unlinked = false;
     _gps_duty_phase_until = 0;   // wake the GPS now rather than at the end of its nap
+  }
+  void dropPhoneLink() override {
+    if (!_phone_fix_seen || _phone_unlinked) return;   // once: called on every loop
+    _phone_unlinked = true;
+    _gps_duty_phase_until = 0;   // a fix now, which then wins as the newer
   }
   #else
   EnvironmentSensorManager(){};
