@@ -715,6 +715,8 @@ private:
   bool phonePosUsable() const;
   bool pushPositionRequest(int only_link = -1);
   bool deliverSent(const uint8_t *frame, int len, int asked);
+  void trackLink(int link);
+  bool linkHas(int link, uint32_t cap);
   void israLoop();
   bool cliRadioCommand(const char* command, char* reply, int n);
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);

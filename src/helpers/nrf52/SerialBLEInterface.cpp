@@ -32,6 +32,7 @@ void SerialBLEInterface::onConnect(uint16_t connection_handle) {
   if (instance) {
     instance->_conn_handle = connection_handle;
     instance->_isDeviceConnected = false;
+    instance->_conn_count = instance->_conn_count + 1;   // a new host: what the last one set is not its
     instance->clearBuffers();
   }
 }

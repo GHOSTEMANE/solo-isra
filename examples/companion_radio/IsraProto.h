@@ -45,6 +45,7 @@ struct LinkCaps {
   uint32_t caps[MAX_LINKS] = {};
   uint8_t  ver[MAX_LINKS] = {};
   uint8_t  ver_known = 0;           // bit per link
+  uint32_t conn_seen[MAX_LINKS] = {};   // each link's connect count at the last look
 
   static bool valid(int link) { return link >= 0 && link < MAX_LINKS; }
   uint32_t set(int link, uint32_t host) {
@@ -53,6 +54,14 @@ struct LinkCaps {
   }
   bool has(int link, uint32_t cap) const { return valid(link) && (caps[link] & cap) != 0; }
   void clear(int link) { if (valid(link)) caps[link] = 0; }
+  // The caps go with the connection: cleared when a link that reports drops
+  // (Bluetooth) has no host, or when its connect count moved since the last
+  // look (a drop and a reconnect in between, which the first check misses).
+  void track(int link, bool reports_drops, bool connected, uint32_t conn_count) {
+    if (!valid(link)) return;
+    if ((reports_drops && !connected) || conn_count != conn_seen[link]) caps[link] = 0;
+    conn_seen[link] = conn_count;
+  }
   bool any(uint32_t cap) const {
     for (int i = 0; i < MAX_LINKS; i++) if (caps[i] & cap) return true;
     return false;

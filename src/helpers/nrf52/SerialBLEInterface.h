@@ -13,6 +13,7 @@ class SerialBLEInterface : public BaseSerialInterface {
   bool _isEnabled;
   bool _isDeviceConnected;
   uint16_t _conn_handle;
+  volatile uint32_t _conn_count;   // bumped in onConnect(), read by the main loop
   unsigned long _last_health_check;
   unsigned long _last_retry_attempt;
   unsigned long _retry_backoff_ms;   // 0 == not yet backed off; grows on repeated failed sends
@@ -48,6 +49,7 @@ public:
     _isEnabled = false;
     _isDeviceConnected = false;
     _conn_handle = BLE_CONN_HANDLE_INVALID;
+    _conn_count = 0;
     _last_health_check = 0;
     _last_retry_attempt = 0;
     _retry_backoff_ms = 0;
@@ -68,6 +70,7 @@ public:
   void disable() override;
   bool isEnabled() const override { return _isEnabled; }
   bool isConnected() const override;
+  uint32_t connectCount() const override { return _conn_count; }
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;
   size_t checkRecvFrame(uint8_t dest[]) override;

@@ -41,6 +41,11 @@ public:
   virtual int linkCount() const { return 0; }
   virtual bool linkIsBLE(int link) const { return false; }
   virtual bool linkConnected(int link) const { return false; }
+  // How many times a host has connected (to this interface, or to that link):
+  // a drop and a reconnect between two looks show as a new count. 0 where
+  // there is no connect event.
+  virtual uint32_t connectCount() const { return 0; }
+  virtual uint32_t linkConnectCount(int link) const { return 0; }
   virtual size_t writeFrameTo(int link, const uint8_t src[], size_t len) { return 0; }
   virtual size_t writeFrame(const uint8_t src[], size_t len) = 0;
   virtual size_t checkRecvFrame(uint8_t dest[]) = 0;

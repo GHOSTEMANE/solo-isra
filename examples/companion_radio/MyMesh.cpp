@@ -584,7 +584,7 @@ void MyMesh::onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, 
     memcpy(&f[1], &ack_crc, 4);
     memcpy(&f[5], &trip_time, 4);
     for (int i = 0; i < _serial->linkCount(); i++) {
-      if (_link_caps.has(i, isra::CAP_SENT_MSGS) && _serial->linkConnected(i)) _serial->writeFrameTo(i, f, sizeof(f));
+      if (linkHas(i, isra::CAP_SENT_MSGS) && _serial->linkConnected(i)) _serial->writeFrameTo(i, f, sizeof(f));
     }
   } else if (status == isra::SENT_RETRYING) {
     e->sent_ms = now;
@@ -601,7 +601,7 @@ void MyMesh::onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, 
     // stays queued for one that connects later
     bool reader = false;
     for (int i = 0; i < _serial->linkCount() && !reader; i++) {
-      reader = _link_caps.has(i, isra::CAP_SENT_MSGS) && _serial->linkConnected(i);
+      reader = linkHas(i, isra::CAP_SENT_MSGS) && _serial->linkConnected(i);
     }
     if (reader) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
   }
@@ -617,7 +617,7 @@ bool MyMesh::deliverSent(const uint8_t *frame, int len, int asked) {
   for (int i = 0; i < _serial->linkCount(); i++) {
     const uint8_t *out = frame;
     int n = len;
-    if (!_link_caps.has(i, isra::CAP_SENT_MSGS)) {
+    if (!linkHas(i, isra::CAP_SENT_MSGS)) {
       n = isra::convertSentFrame(frame, len, conv, MAX_FRAME_SIZE, _link_caps.appVer(i, app_target_ver), getNodeName());
       out = conv;
     }
@@ -2941,6 +2941,7 @@ void MyMesh::handleIsraCmd(size_t len) {
     if (len < 6) { writeErrFrame(ERR_CODE_ILLEGAL_ARG); return; }
     uint32_t host;
     memcpy(&host, &cmd_frame[2], 4);
+    trackLink(link);   // a HELLO belongs to the connection it came on
     const uint32_t caps = _link_caps.set(link, host);
     int i = 0;
     out_frame[i++] = isra::CMD;
@@ -2984,18 +2985,27 @@ bool MyMesh::pushPositionRequest(int only_link) {
   bool asked = false;
   for (int i = 0; i < _serial->linkCount(); i++) {
     if (only_link >= 0 && i != only_link) continue;
-    if (!_link_caps.has(i, isra::CAP_PHONE_POS) || !_serial->linkIsBLE(i) || !_serial->linkConnected(i)) continue;
+    if (!linkHas(i, isra::CAP_PHONE_POS) || !_serial->linkIsBLE(i) || !_serial->linkConnected(i)) continue;
     _serial->writeFrameTo(i, f, sizeof(f));
     asked = true;
   }
   return asked;
 }
 
+// The caps go with the Bluetooth connection: gone when the link has no host
+// or has had a new one since the last look (the connect count moved, even if
+// the drop and the reconnect both fell between two looks).
+void MyMesh::trackLink(int link) {
+  _link_caps.track(link, _serial->linkIsBLE(link), _serial->linkConnected(link), _serial->linkConnectCount(link));
+}
+
+bool MyMesh::linkHas(int link, uint32_t cap) {
+  trackLink(link);
+  return _link_caps.has(link, cap);
+}
+
 void MyMesh::israLoop() {
-  // the caps go with the Bluetooth link
-  for (int i = 0; i < _serial->linkCount(); i++) {
-    if (_serial->linkIsBLE(i) && !_serial->linkConnected(i)) _link_caps.clear(i);
-  }
+  for (int i = 0; i < _serial->linkCount(); i++) trackLink(i);
   // the phone app is asked for its position while ours is missing or a GPS
   // interval old, once a minute at most
   if (_link_caps.any(isra::CAP_PHONE_POS) && phonePosUsable() && _pos_req.due(millis())) {

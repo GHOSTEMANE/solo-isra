@@ -210,6 +210,9 @@ public:
   bool linkConnected(int link) const override {
     return _enabled && usable(link) && _interfaces[link].instance->isConnected();
   }
+  uint32_t linkConnectCount(int link) const override {
+    return link >= 0 && link < MAX_INTERFACES && _interfaces[link].instance ? _interfaces[link].instance->connectCount() : 0;
+  }
   size_t writeFrameTo(int link, const uint8_t src[], size_t len) override {
     if(!_enabled || len == 0 || !usable(link)){
       return 0;
