@@ -72,8 +72,9 @@ A Action **isra - nova versão do Solo?** vê todos os dias se saiu versão nova
 À mão:
 
 ```
-git remote add upstream https://github.com/MarekZegare4/MeshCore-Solo.git   # uma vez
-git fetch upstream --tags
+git clone https://github.com/GHOSTEMANE/solo-isra.git && cd solo-isra       # uma vez
+git remote add solo https://github.com/MarekZegare4/MeshCore-Solo.git       # uma vez
+git fetch solo --tags
 git checkout isra
 git rebase --onto vX.Y.Z "$(cat .isra-base)" isra   # os commits que o Solo já tem desaparecem
 echo vX.Y.Z > .isra-base ; echo vX.Y.Z-isra1 > .isra-version

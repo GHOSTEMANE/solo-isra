@@ -26,8 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git remote add upstream https://github.com/MarekZegare4/MeshCore-Solo.git
-          git fetch -q upstream --tags
+          git remote add solo https://github.com/MarekZegare4/MeshCore-Solo.git
+          git fetch -q solo --tags
           BASE=$(cat .isra-base)
           NEW=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           echo "isra sobre $BASE; última versão do Solo: $NEW"
