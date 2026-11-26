@@ -197,6 +197,19 @@ inline bool patchSentFrame(uint8_t* f, int len, const uint8_t* prefix, int prefi
   return true;
 }
 
+// Queue pressure: the entry that makes room for a new one when the app's
+// queue is full. The oldest device-sent entry goes first (the app can live
+// without a copy of what the device sent), then the oldest channel message as
+// upstream does; a SENT_STATUS never pushes anything out. -1: none, the new
+// one is dropped. F is the queue's frame (len, buf, isChannelMsg()).
+template <class F>
+inline int queueVictim(const F* q, int n, const uint8_t* incoming, int incoming_len) {
+  if (isSentOp(incoming, incoming_len, OP_SENT_STATUS)) return -1;
+  for (int i = 0; i < n; i++) if (isSentFrame(q[i].buf, q[i].len)) return i;
+  for (int i = 0; i < n; i++) if (q[i].isChannelMsg()) return i;
+  return -1;
+}
+
 // A SENT_DM/SENT_CHANNEL as an ordinary received message, for a host without SENT_MSGS:
 // 16/17 when its app_target_ver is 3 or more, else 7/8; the text ends in the
 // tag, and a channel post reads "name: text" as it does on air. A SENT_STATUS

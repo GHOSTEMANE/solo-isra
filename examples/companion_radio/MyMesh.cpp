@@ -248,24 +248,23 @@ void MyMesh::updateContactFromFrame(ContactInfo &contact, uint32_t& last_mod, co
 
 bool MyMesh::Frame::isChannelMsg() const {
   return buf[0] == RESP_CODE_CHANNEL_MSG_RECV || buf[0] == RESP_CODE_CHANNEL_MSG_RECV_V3 ||
-         buf[0] == RESP_CODE_CHANNEL_DATA_RECV || isra::isSentOp(buf, len, isra::OP_SENT_CHANNEL);
+         buf[0] == RESP_CODE_CHANNEL_DATA_RECV;
 }
 
 void MyMesh::addToOfflineQueue(const uint8_t frame[], int len) {
   if (offline_queue_len >= OFFLINE_QUEUE_SIZE) {
     MESH_DEBUG_PRINTLN("WARN: offline_queue is full!");
-    int pos = 0;
-    while (pos < offline_queue_len) {
-      if (offline_queue[pos].isChannelMsg()) {
-        for (int i = pos; i < offline_queue_len - 1; i++) { // delete oldest channel msg from queue
-          offline_queue[i] = offline_queue[i + 1];
-        }
-        MESH_DEBUG_PRINTLN("INFO: removed oldest channel message from queue.");
-        offline_queue[offline_queue_len - 1].len = len;
-        memcpy(offline_queue[offline_queue_len - 1].buf, frame, len);
-        return;
+    // isra: the oldest device-sent copy goes first, then the oldest channel
+    // msg; a SENT_STATUS removes nothing (docs/isra-protocol.md, section 3)
+    int pos = isra::queueVictim(offline_queue, offline_queue_len, frame, len);
+    if (pos >= 0) {
+      for (int i = pos; i < offline_queue_len - 1; i++) { // delete it from queue
+        offline_queue[i] = offline_queue[i + 1];
       }
-      pos++;
+      MESH_DEBUG_PRINTLN("INFO: removed oldest device-sent or channel message from queue.");
+      offline_queue[offline_queue_len - 1].len = len;
+      memcpy(offline_queue[offline_queue_len - 1].buf, frame, len);
+      return;
     }
     MESH_DEBUG_PRINTLN("INFO: no channel messages to remove from queue.");
   } else {
@@ -553,8 +552,9 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
 }
 
 // isra: a message composed on the device goes into the app's queue too (RAM
-// only: nothing on air, nothing on flash), as SENT_DM/SENT_CHANNEL; deliverSent() hands
-// it to each host as it reads it. docs/isra-protocol.md, section 3.
+// only: nothing on air, nothing on flash), as SENT_DM/SENT_CHANNEL;
+// deliverSent() hands it to each host as it reads it. docs/isra-protocol.md,
+// section 3.
 void MyMesh::queueSentDM(const ContactInfo &to, uint32_t ts, const char *text, bool ack_expected) {
   uint8_t f[MAX_FRAME_SIZE];
   addToOfflineQueue(f, isra::buildContactSent(f, MAX_FRAME_SIZE, to.id.pub_key, TXT_TYPE_PLAIN, ts, text));
@@ -597,7 +597,13 @@ void MyMesh::onSentDmStatus(const uint8_t *prefix, uint32_t ts, uint8_t status, 
   if (!patched) {
     uint8_t f[isra::SENT_STATUS_LEN];
     addToOfflineQueue(f, isra::buildSentStatus(f, e->prefix, ts, status, attempt, trip_time));
-    if (_serial->isConnected()) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
+    // only a host that reads it is told (any other would just skip it); it
+    // stays queued for one that connects later
+    bool reader = false;
+    for (int i = 0; i < _serial->linkCount() && !reader; i++) {
+      reader = _link_caps.has(i, isra::CAP_SENT_MSGS) && _serial->linkConnected(i);
+    }
+    if (reader) { uint8_t t = PUSH_CODE_MSG_WAITING; _serial->writeFrame(&t, 1); }
   }
   if (status == isra::SENT_DELIVERED || status == isra::SENT_FAILED) e->used = false;
 }
