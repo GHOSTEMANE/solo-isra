@@ -34,9 +34,6 @@ public:
   // the link the last command came in on. A single link has nothing to choose.
   virtual int replyTarget() const { return -1; }
   virtual void setReplyTarget(int target) { }
-  // True when the last command came in on the Bluetooth link. A single link
-  // can't say, so false: what needs it stays off.
-  virtual bool lastCmdFromBLE() const { return false; }
   virtual size_t writeFrame(const uint8_t src[], size_t len) = 0;
   virtual size_t checkRecvFrame(uint8_t dest[]) = 0;
 };

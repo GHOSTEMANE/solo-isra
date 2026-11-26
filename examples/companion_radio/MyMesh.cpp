@@ -1807,18 +1807,12 @@ void MyMesh::handleCmdFrame(size_t len) {
     int32_t lat, lon;
     lat = (sensors.node_lat * 1000000.0);
     lon = (sensors.node_lon * 1000000.0);
-    const bool mask = phonePosActive() && _serial->lastCmdFromBLE();   // the app on Bluetooth only
-    if (mask && _phone_hold.held) { lat = _phone_hold.lat; lon = _phone_hold.lon; }   // what it just set, as it checks
     memcpy(&out_frame[i], &lat, 4);
     i += 4;
     memcpy(&out_frame[i], &lon, 4);
     i += 4;
     out_frame[i++] = _prefs.multi_acks; // new v7+
-    // "Phone pos": the app sends the phone's position before an advert only
-    // when it believes adverts carry one; 2 is what it picks for a phone source.
-    // Ours still carry none (createOwnAdvert reads the real policy).
-    out_frame[i++] = mask ? 2 : _prefs.advert_loc_policy;
-    if (mask) _policy_masked = true;
+    out_frame[i++] = _prefs.advert_loc_policy;
     out_frame[i++] = (_prefs.telemetry_mode_env << 4) | (_prefs.telemetry_mode_loc << 2) |
                      (_prefs.telemetry_mode_base); // v5+
     out_frame[i++] = _prefs.manual_add_contacts;
@@ -2012,15 +2006,9 @@ void MyMesh::handleCmdFrame(size_t len) {
       memcpy(&alt, &cmd_frame[9], 4); // for FUTURE support
     }
     if (lat <= 90 * 1E6 && lat >= -90 * 1E6 && lon <= 180 * 1E6 && lon >= -180 * 1E6) {
-      if (phonePosActive() && _serial->lastCmdFromBLE()) {
-        // the phone's if an advert follows, else typed: held until we know
-        if (_phone_hold.held) savePhoneHoldAsTyped();
-        _phone_hold.hold(lat, lon, millis());
-      } else {
-        sensors.node_lat = ((double)lat) / 1000000.0;
-        sensors.node_lon = ((double)lon) / 1000000.0;
-        savePrefs();
-      }
+      sensors.node_lat = ((double)lat) / 1000000.0;
+      sensors.node_lon = ((double)lon) / 1000000.0;
+      savePrefs();
       writeOKFrame();
     } else {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG); // invalid geo coordinate
@@ -2046,11 +2034,6 @@ void MyMesh::handleCmdFrame(size_t len) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     }
   } else if (cmd_frame[0] == CMD_SEND_SELF_ADVERT) {
-    if (_phone_hold.within(millis()) && _serial->lastCmdFromBLE()) {
-      // a position then an advert: the phone's. RAM only, never node_lat/lon.
-      sensors.setPhoneFix(_phone_hold.lat / 1000000.0, _phone_hold.lon / 1000000.0);
-      _phone_hold.clear();
-    }
     mesh::Packet* pkt;
     pkt = createOwnAdvert();
     if (pkt) {
@@ -2273,9 +2256,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       _prefs.telemetry_mode_env = (cmd_frame[2] >> 4) & 0x03;
 
       if (len >= 4) {
-        // while "Phone pos" acts the app sees policy 2 and writes it back with
-        // every other setting: keep ours (change it on the device or the console)
-        if (!((phonePosActive() || _policy_masked) && _serial->lastCmdFromBLE())) _prefs.advert_loc_policy = cmd_frame[3];
+        _prefs.advert_loc_policy = cmd_frame[3];
         if (len >= 5) {
           _prefs.multi_acks = cmd_frame[4];
         }
@@ -3125,13 +3106,6 @@ void MyMesh::checkSerialInterface() {
   }
 }
 
-void MyMesh::savePhoneHoldAsTyped() {
-  sensors.node_lat = _phone_hold.lat / 1000000.0;
-  sensors.node_lon = _phone_hold.lon / 1000000.0;
-  _phone_hold.clear();
-  savePrefs();
-}
-
 void MyMesh::loop() {
   BaseChatMesh::loop();
 #if defined(ENABLE_SCREENSHOT) && defined(DISPLAY_CLASS) && defined(UI_SCREENSHOT_RGB565)
@@ -3157,19 +3131,10 @@ void MyMesh::loop() {
 
   tickLocFix();
 
-  // "Phone pos": a held position no advert followed was typed in. With the
-  // Bluetooth link gone, a held one is dropped (it may be the phone's, never
-  // saved) and the phone's lasts one GPS cycle; turning the setting off ends it.
-  if (_phone_hold.expired(millis())) savePhoneHoldAsTyped();
-  if (!_serial->isBLEConnected()) {
-    _phone_hold.clear();
-    sensors.dropPhoneLink();
-    _policy_masked = false;
-  }
-  if (!phonePosActive()) {
-    if (_phone_hold.held) savePhoneHoldAsTyped();
-    sensors.clearPhoneFix();
-  }
+  // "Phone pos": with the Bluetooth link gone the phone's position lasts one
+  // GPS cycle; turning the setting off ends it.
+  if (!_serial->isBLEConnected()) sensors.dropPhoneLink();
+  if (!_prefs.phone_loc) sensors.clearPhoneFix();
 
   if (_cli_batch && millisHasNowPassed(_batch_until)) endCliBatch();   // the page went quiet mid-batch
 

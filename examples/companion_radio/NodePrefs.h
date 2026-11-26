@@ -615,10 +615,9 @@ struct NodePrefsFields {
   // 2 = ~500 m, 3 = ~1 km.
   static const uint8_t ADV_LOC_PREC_COUNT = 4;
   uint8_t  advert_loc_prec;
-  // Settings > Telemetry > "Phone position" (PhonePos.h): 1 = a position the
-  // phone app sends just before an advert answers location requests while the
-  // GPS naps. RAM only, never in an advert. Acts only while adverts carry no
-  // position; the app is then told they do (policy 2) so that it sends one.
+  // Settings > Telemetry > "Phone position": 1 = a position the phone app
+  // sends answers location requests while the GPS naps. RAM only, never in an
+  // advert, never saved.
   uint8_t  phone_loc;
 
   // ── GPIO ───────────────────────────────────────────────────────────────

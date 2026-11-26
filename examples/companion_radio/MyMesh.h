@@ -44,7 +44,6 @@ class UITask;
 #include "NodePrefs.h"
 #include "ScopeList.h"
 #include "BotLog.h"
-#include "PhonePos.h"
 
 #include <RTClib.h>
 #include <helpers/ArduinoHelpers.h>
@@ -708,9 +707,6 @@ private:
   }
 
   void checkCLIRescueCmd();
-  // "Phone pos" (PhonePos.h): on, and adverts carry no position of their own.
-  bool phonePosActive() const { return _prefs.phone_loc && _prefs.advert_loc_policy == ADVERT_LOC_NONE; }
-  void savePhoneHoldAsTyped();
   bool cliRadioCommand(const char* command, char* reply, int n);
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
   void checkSerialInterface();
@@ -885,11 +881,6 @@ private:
   uint8_t repeat_scope_count;
 
   uint8_t cmd_frame[MAX_FRAME_SIZE + 1];
-  PhonePosHold _phone_hold;
-  // The app on Bluetooth was told policy 2 (SELF_INFO) and caches it: until
-  // that link drops it may send 2 back with any setting, so that is ignored
-  // even once "Phone pos" is off -- else a real 2 would put positions in adverts.
-  bool _policy_masked = false;
   uint8_t out_frame[MAX_FRAME_SIZE + 1];
   CayenneLPP telemetry;
 

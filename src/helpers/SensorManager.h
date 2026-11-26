@@ -34,9 +34,9 @@ public:
   // waiting for the next scheduled wake) -- purely a UI cue, e.g. to blink
   // the GPS status icon.
   virtual bool isGpsDutySleeping() const { return false; }
-  // "Phone pos": a position from the phone app (see PhonePos.h), given to
-  // location requests instead of waking the GPS while it is fresh. Kept apart
-  // from node_lat/lon, which feed adverts: it never goes in one.
+  // "Phone pos": a position from the phone app, given to location requests
+  // instead of waking the GPS while it is fresh. Kept apart from
+  // node_lat/lon, which feed adverts: it never goes in one.
   virtual void setPhoneFix(double lat, double lon) { }
   virtual void clearPhoneFix() { }
   // The phone went off Bluetooth: its position stays only as long as one GPS
