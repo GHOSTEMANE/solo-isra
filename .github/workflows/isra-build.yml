@@ -1,0 +1,31 @@
+name: isra - testar e compilar
+
+on:
+  push:
+    branches: [isra]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - name: Testes unitários
+        run: pio test -e native
+
+      - name: Compilar para o Wio Tracker L1
+        run: FIRMWARE_VERSION="$(cat .isra-version)" bash build.sh build-firmware WioTrackerL1_companion_solo_dual
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wio-tracker-l1-${{ github.sha }}
+          path: out/*.uf2
+          retention-days: 30
