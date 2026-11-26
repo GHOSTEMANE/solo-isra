@@ -6,7 +6,9 @@ Firmware para o Seeed Wio Tracker L1: o [MeshCore Solo](https://github.com/Marek
 - Ramo **`upstream`**: a versão oficial em que a `isra` assenta, sem alterações.
 - `.isra-version`: o nome da versão (aparece no aparelho e no nome do UF2).
 
-Versão atual: **v2.3.0-isra3**, sobre o Solo **v2.3.0**.
+Versão atual: **v2.3.0-isra4**, sobre o Solo **v2.3.0**.
+
+As alterações 3 e 4 usam o protocolo isra (`docs/isra-protocol.md`, revisão 1): um comando privado, 0xE1, que só uma app que o conheça (a MeshCore One com as alterações isra) usa. A app diz no início de cada ligação o que sabe fazer (HELLO), por ligação; o rádio só lhe manda o que ela pediu. Uma app sem isto (a MeshCore One da App Store, a app oficial, a meshcli) não o envia e funciona como no Solo oficial; num rádio sem a isra, a MC1 isra recebe "comando desconhecido" e desliga tudo isto.
 
 ## As alterações
 
@@ -26,26 +28,28 @@ Com "GPS pwr" ligado, o GPS dorme entre leituras e o Solo deixava de enviar a po
 
 ### 3. Mensagens escritas no aparelho aparecem na app
 
-Uma mensagem enviada pelo teclado do aparelho passa a aparecer na MeshCore One, na conversa certa, como "texto · enviada pelo Wio" (num canal, "Nome: texto · enviada pelo Wio"). Fica só na fila da app em RAM: nada vai para o ar nem para a flash, e perde-se se o rádio ficar sem corrente antes de a app ligar.
+Uma mensagem enviada pelo teclado do aparelho (ou o SOS) passa a aparecer na app, na conversa certa. Fica só na fila da app em RAM: nada vai para o ar nem para a flash, e perde-se se o rádio ficar sem corrente antes de a app ligar.
 
-- Limite: a app mostra-a como recebida (do lado esquerdo, com notificação). Para aparecer como enviada é preciso suporte na app: proposto na MeshCore One #506 e em meshcore-dev/MeshCore#3225.
-- Só minha (não proposta ao Solo nesta forma).
+- Com uma app que conhece o protocolo isra: aparece como **enviada**, sem notificação, com o estado de entrega (enviada, entregue com o tempo de ida e volta, a repetir, falhada). Tramas 30/31/32 da proposta `protocolo-mensagens-do-aparelho.md`; uma mensagem direta escrita no aparelho tem hora única (`getCurrentTimeUnique`) e a confirmação chega também em direto (0x82).
+- Com qualquer outra app: como na isra2, recebida, com notificação, "texto · enviada pelo Wio" (num canal, "Nome: texto · enviada pelo Wio"); os estados de entrega não lhe chegam.
+- A fila decide no momento em que cada app a lê, ligação a ligação, por isso uma mensagem escrita com a app desligada chega certa à app que ligar depois.
+- Testar: com a MeshCore One da App Store, uma DM escrita no aparelho aparece como na isra2. Com a MC1 isra, aparece do lado enviado e passa a entregue quando chega a confirmação.
+- Estado no Solo: não proposto nesta forma (proposta geral na MeshCore One #506 e em meshcore-dev/MeshCore#3225).
 
 ### 4. Posição do telemóvel para a telemetria ("Phone pos")
 
 Opção no aparelho: **Settings › Telemetry › Phone position** ("Phone pos"), consola `telemetry.loc.phone`, desligada por omissão.
 
-Quando a MeshCore One envia um advert, manda primeiro a posição do iPhone. Com a opção ligada, essa posição responde aos pedidos de localização em vez de acordar o GPS: dentro de casa há sempre posição e o GPS do rádio poupa bateria.
+Com o GPS a poupar bateria ("GPS pwr"), a posição que a app manda responde aos pedidos de localização em vez de acordar o GPS: dentro de casa há sempre posição e o GPS do rádio poupa bateria.
 
-- Só em RAM: nunca num advert, nunca gravada. Só na telemetria, com as permissões de sempre.
-- Vale 32 min com o Bluetooth ligado; se o Bluetooth cair, um ciclo do GPS (16 min) desde que chegou, e o GPS acorda logo (um fix novo substitui-a).
-- Com o GPS desligado no aparelho, nenhuma posição.
-- Para a app enviar a posição, o rádio diz-lhe (só pelo Bluetooth) que a política de adverts é 2; os adverts continuam sem posição. Mudar "Advert pos" só no aparelho.
-- Uma posição sem advert nos 10 s seguintes foi escrita à mão e é gravada como antes.
-- Na app: Localização → Fonte de GPS = Telemóvel, Atualizar automaticamente e Partilhar ligados. Escolher a fonte desliga o GPS do rádio: voltar a ligá-lo no aparelho.
-- Documentação completa em `docs/solo/settings.md` (Privacy › Phone pos). Teste unitário: `test/test_phone_pos`.
-- Testar: advert Zero-hop pela app; um contacto de confiança pede a telemetria e recebe a posição do iPhone (altitude 0); `meshcli … get advert_loc_policy` por USB continua 0.
-- Estado no Solo: não proposto. O truque da política dificilmente seria aceite; a solução limpa é a app enviar a posição só para a telemetria.
+- **Mudou na isra4:** a app manda a posição pelo comando próprio (PHONE_POS, com altitude, precisão e idade) e o rádio pede-a quando precisa (POSITION REQUEST: quando a app liga, e quando não tem posição ou ela tem um intervalo do GPS, no máximo uma vez por minuto). Saiu o truque da isra3: o rádio já não diz à app que a política de adverts é 2, já não segura posições à espera de um advert, e o comando 14, o SELF_INFO e as definições voltam a ser exatamente os do Solo.
+- **Por isso a MeshCore One da App Store já não dá a posição do iPhone:** os contactos de confiança recebem só a posição do GPS do rádio (último fix com menos de dois ciclos). A posição do iPhone só chega com a MC1 isra.
+- Só em RAM: nunca num advert, nunca gravada, nunca a posição do próprio rádio. Só na telemetria, com as permissões de sempre. Nunca 0,0. Altitude só se o telemóvel a der (senão 0).
+- Vale 32 min contados da hora do fix no telemóvel (2 × intervalo + 2 min) com o Bluetooth ligado; se o Bluetooth cair, um ciclo do GPS mais 1 min (16 min) e o GPS acorda logo. A telemetria dá a mais recente das duas (GPS ou telemóvel).
+- Recusada (erro) com a opção desligada, o GPS desligado ou o GPS sem poupança; e com 0,0, fora dos limites, precisão pior que 1000 m ou idade acima de 600 s.
+- Documentação em `docs/solo/settings.md` (Privacy › Phone pos). Testes unitários: `test/test_phone_fix` e `test/test_isra_proto`.
+- Testar: com a MC1 isra ligada por Bluetooth, um contacto de confiança pede a telemetria e recebe a posição do iPhone (com altitude); `meshcli … get advert_loc_policy` continua 0 e a posição do rádio (Settings › Privacy › Position) não muda.
+- Estado no Solo: não proposto.
 
 ## Compilar
 

@@ -128,27 +128,23 @@ nodes aren't added until you make room.
   sleeps gets the last fix from the GPS, as long as it is younger than two
   sleep periods plus two minutes; an older fix, none since the start, or a
   position typed in is not sent.
-- **Phone pos** (Phone position): with **GPS pwr** saving power and **Advert
-  pos** off, the phone app's position answers location requests in place of
-  a GPS fix, and the GPS is not woken for one while it is fresh: younger than
-  two sleep periods plus two minutes while the phone stays connected over
-  Bluetooth; once it disconnects, one sleep period plus a minute from when it
-  came in, and the GPS is woken for a fix at once (a fix replaces it). Indoors
-  the phone still knows where it is.
-  - The app sends it just before an advert you send from it (location source
-    on the phone, auto-update and sharing on), so send an advert from the app,
-    or from a shortcut, to refresh it. Choosing the phone as source in the app
-    turns the device's GPS off: turn it back on here.
-  - For that the app on Bluetooth is told adverts carry a position. They
-    don't: change **Advert pos** here, not in the app, which can't while this
-    is on (or until it reconnects after you turn this off).
-  - Kept in memory only, never in an advert and never saved; sent with
-    altitude 0. A position followed by no advert within 10 s was typed in,
-    and is saved as before (and never given out).
-  - When it goes stale, the GPS is woken at once, but there is no position
-    until it has a fix. While the phone's position
-    stands in, the device's own position (screens, `{loc}`) is not updated.
-  - With the GPS switched off no position is given at all.
+- **Phone pos** (Phone position): with **GPS pwr** saving power, the
+  position a phone app sends answers location requests in place of a GPS
+  fix, and the GPS is not woken for one while it is fresh. Indoors the phone
+  still knows where it is.
+  - Fresh: younger than two sleep periods plus two minutes, counted from when
+    the phone took it, while the phone stays connected over Bluetooth; once
+    it disconnects, one sleep period plus a minute, and the GPS is woken for
+    a fix at once. A request gets whichever of the two is newer.
+  - The device asks the app for it when the app connects, and when it has
+    none or it is a sleep period old (at most once a minute). Only an app
+    that supports it answers (see `docs/isra-protocol.md`); with any other
+    app nothing changes, and the GPS works as before.
+  - Kept in memory only: never in an advert, never saved, and never the
+    device's own position (**Position** above, the screens, `{loc}`). Sent
+    with the phone's altitude when it gives one, else 0.
+  - With the GPS switched off, or **GPS pwr** off, it isn't taken and no
+    position comes from it.
 - **BT PIN**: the six-digit Bluetooth pairing PIN. Leave it empty for a new
   random one at each start, shown on screen. A new PIN is used from the next
   start; the phone pairs again after that.
