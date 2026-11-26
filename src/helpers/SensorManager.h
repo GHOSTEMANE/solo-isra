@@ -34,14 +34,21 @@ public:
   // waiting for the next scheduled wake) -- purely a UI cue, e.g. to blink
   // the GPS status icon.
   virtual bool isGpsDutySleeping() const { return false; }
+  // The GPS switched on by the user, and its power-saving interval (seconds
+  // asleep between fixes; 0 = always on).
+  virtual bool isGpsEnabled() const { return false; }
+  virtual uint32_t gpsDutySleepSec() const { return 0; }
   // "Phone pos": a position from the phone app, given to location requests
   // instead of waking the GPS while it is fresh. Kept apart from
-  // node_lat/lon, which feed adverts: it never goes in one.
-  virtual void setPhoneFix(double lat, double lon) { }
+  // node_lat/lon, which feed adverts: it never goes in one. Altitude in
+  // metres, used only when alt_valid; age_s is how old the fix already is.
+  virtual void setPhoneFix(double lat, double lon, double alt, bool alt_valid, uint32_t age_s) { }
   virtual void clearPhoneFix() { }
   // The phone went off Bluetooth: its position stays only as long as one GPS
-  // cycle from when it came in, and the GPS is woken for a fix now.
+  // cycle from when it was taken, and the GPS is woken for a fix now.
   virtual void dropPhoneLink() { }
+  // The phone's position is valid: true, with how old it is.
+  virtual bool phoneFixAge(uint32_t& age_ms) const { return false; }
   virtual int getAvailableLPPTypes(uint8_t* types, int max_count) const { return 0; }
   virtual bool isGPSDetected() const { return false; }
   // A GPS not heard at the start (a module slow to talk, issue #72): listen

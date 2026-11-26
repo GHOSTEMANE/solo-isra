@@ -1794,6 +1794,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     //  cmd_frame[1..7]  reserved future
     cmd_frame[len] = 0; // null-terminate the app name (cmd_frame[8..]) for the debug line
     MESH_DEBUG_PRINTLN("App %s connected", (char *)&cmd_frame[8]);
+    _link_caps.clear(_serial->replyTarget());   // a new session: the host says again what it can do
 
     _iter_started = false; // stop any left-over ContactsIterator
     int i = 0;
@@ -2870,9 +2871,91 @@ void MyMesh::handleCmdFrame(size_t len) {
     // bit 0: the host takes RLE; bit 1: "unchanged" too (it has a frame)
     handleScreenshotRequest(len > 1 && (cmd_frame[1] & 1), len > 1 && (cmd_frame[1] & 2));
 #endif
+  } else if (cmd_frame[0] == isra::CMD && len >= 2) {
+    handleIsraCmd(len);
   } else {
     writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);
     MESH_DEBUG_PRINTLN("ERROR: unknown command: %02X", cmd_frame[0]);
+  }
+}
+
+// "Phone pos" can stand in for the GPS: the setting on, and the GPS on and
+// saving power (the phone's position only replaces a sleeping receiver).
+bool MyMesh::phonePosUsable() const {
+  return _prefs.phone_loc && sensors.isGpsEnabled() && sensors.gpsDutySleepSec() > 0;
+}
+
+// isra protocol extensions: 0xE1 + sub-op (docs/isra-protocol.md). A 0xE1
+// reply goes to the asking link only (writeFrame() sends codes from 0x80 to
+// every link).
+void MyMesh::handleIsraCmd(size_t len) {
+  const int link = _serial->replyTarget();
+  const uint8_t op = cmd_frame[1];
+  if (op == isra::OP_HELLO) {
+    if (len < 6) { writeErrFrame(ERR_CODE_ILLEGAL_ARG); return; }
+    uint32_t host;
+    memcpy(&host, &cmd_frame[2], 4);
+    const uint32_t caps = _link_caps.set(link, host);
+    int i = 0;
+    out_frame[i++] = isra::CMD;
+    out_frame[i++] = isra::OP_HELLO;
+    const uint32_t fw = isra::FW_CAPS;
+    memcpy(&out_frame[i], &fw, 4);
+    i += 4;
+    out_frame[i++] = isra::REVISION;
+    uint8_t state = 0;
+    if (_prefs.phone_loc) state |= isra::STATE_PHONE_LOC;
+    if (sensors.isGpsEnabled()) state |= isra::STATE_GPS_ON;
+    if (sensors.gpsDutySleepSec() > 0) state |= isra::STATE_GPS_DUTY;
+    out_frame[i++] = state;
+    _serial->writeFrameTo(link, out_frame, i);
+    // once right after a HELLO that sets the cap, then by israLoop()'s rules
+    if ((caps & isra::CAP_PHONE_POS) && phonePosUsable() && pushPositionRequest(link)) _pos_req.mark(millis());
+  } else if (op == isra::OP_PHONE_POS) {
+    if (len < isra::PHONE_POS_LEN) { writeErrFrame(ERR_CODE_ILLEGAL_ARG); return; }
+    if (!phonePosUsable()) { writeErrFrame(ERR_CODE_BAD_STATE); return; }
+    int32_t lat, lon, alt;
+    uint16_t acc, age;
+    memcpy(&lat, &cmd_frame[2], 4);
+    memcpy(&lon, &cmd_frame[6], 4);
+    memcpy(&alt, &cmd_frame[10], 4);   // millimetres
+    const bool alt_valid = (cmd_frame[14] & 0x01) != 0;
+    memcpy(&acc, &cmd_frame[15], 2);
+    memcpy(&age, &cmd_frame[17], 2);
+    if (!isra::phonePosValid(lat, lon, acc, age)) { writeErrFrame(ERR_CODE_ILLEGAL_ARG); return; }
+    // RAM only, for telemetry only: never node_lat/lon, never saved, never in an advert
+    sensors.setPhoneFix(lat / 1000000.0, lon / 1000000.0, alt / 1000.0, alt_valid, age);
+    writeOKFrame();
+  } else {
+    writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);
+  }
+}
+
+// POSITION REQUEST to the Bluetooth link of each host that set PHONE_POS (or of
+// that one link): true when one was there to ask.
+bool MyMesh::pushPositionRequest(int only_link) {
+  const uint8_t f[2] = { isra::CMD, isra::OP_POS_REQUEST };
+  bool asked = false;
+  for (int i = 0; i < _serial->linkCount(); i++) {
+    if (only_link >= 0 && i != only_link) continue;
+    if (!_link_caps.has(i, isra::CAP_PHONE_POS) || !_serial->linkIsBLE(i) || !_serial->linkConnected(i)) continue;
+    _serial->writeFrameTo(i, f, sizeof(f));
+    asked = true;
+  }
+  return asked;
+}
+
+void MyMesh::israLoop() {
+  // the caps go with the Bluetooth link
+  for (int i = 0; i < _serial->linkCount(); i++) {
+    if (_serial->linkIsBLE(i) && !_serial->linkConnected(i)) _link_caps.clear(i);
+  }
+  // the phone app is asked for its position while ours is missing or a GPS
+  // interval old, once a minute at most
+  if (_link_caps.any(isra::CAP_PHONE_POS) && phonePosUsable() && _pos_req.due(millis())) {
+    uint32_t age = 0;
+    const bool have = sensors.phoneFixAge(age);
+    if (isra::positionWanted(have, age, sensors.gpsDutySleepSec()) && pushPositionRequest()) _pos_req.mark(millis());
   }
 }
 
@@ -3135,6 +3218,7 @@ void MyMesh::loop() {
   // GPS cycle; turning the setting off ends it.
   if (!_serial->isBLEConnected()) sensors.dropPhoneLink();
   if (!_prefs.phone_loc) sensors.clearPhoneFix();
+  israLoop();
 
   if (_cli_batch && millisHasNowPassed(_batch_until)) endCliBatch();   // the page went quiet mid-batch
 

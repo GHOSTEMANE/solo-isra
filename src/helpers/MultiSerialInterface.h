@@ -202,6 +202,21 @@ public:
   int replyTarget() const override { return _reply_to; }
   void setReplyTarget(int target) override { _reply_to = target; }
 
+  int linkCount() const override { return MAX_INTERFACES; }
+  bool linkIsBLE(int link) const override {
+    return link >= 0 && link < MAX_INTERFACES && _interfaces[link].instance &&
+           _interfaces[link].type == InterfaceType::Bluetooth;
+  }
+  bool linkConnected(int link) const override {
+    return _enabled && usable(link) && _interfaces[link].instance->isConnected();
+  }
+  size_t writeFrameTo(int link, const uint8_t src[], size_t len) override {
+    if(!_enabled || len == 0 || !usable(link)){
+      return 0;
+    }
+    return writeTo(link, src, len) ? len : 0;
+  }
+
   // A reply (a code below 0x80) goes back only to the link whose command it
   // answers, so an app on Bluetooth and a tool on USB don't read each other's
   // replies; a push (0x80 and up: a new message, an advert, an ACK) goes to

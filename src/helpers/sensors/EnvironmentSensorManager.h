@@ -3,6 +3,7 @@
 #include <Mesh.h>
 #include <helpers/SensorManager.h>
 #include <helpers/sensors/LocationProvider.h>
+#include <helpers/sensors/PhoneFix.h>
 
 class EnvironmentSensorManager : public SensorManager {
 protected:
@@ -61,12 +62,8 @@ protected:
   // "Phone pos" (SensorManager::setPhoneFix): the phone app's position, in
   // RAM only. Given out like a receiver fix and, while fresh, the GPS is not
   // woken for one.
-  double   _phone_lat = 0, _phone_lon = 0;
-  uint32_t _phone_fix_ms = 0;
-  bool     _phone_fix_seen = false;
-  bool     _phone_unlinked = false;   // the phone went off Bluetooth since
+  PhoneFix _phone;
   bool     phoneFixFresh() const;
-  uint32_t phoneFixWindowMs() const;
   void gpsDutyCycleLoop();
   void start_gps();
   void stop_gps();
@@ -90,21 +87,21 @@ public:
   bool searchGps(uint32_t ms) override;
   bool gpsSearching() const override { return _gps_search_until != 0; }
   void formatGpsDiag(char* out, int n) override;
-  void setPhoneFix(double lat, double lon) override {
-    if (lat == 0.0 && lon == 0.0) return;
-    _phone_lat = lat; _phone_lon = lon; _phone_fix_ms = millis(); _phone_fix_seen = true;
-    _phone_unlinked = false;
+  bool isGpsEnabled() const override { return gps_master_enabled; }
+  uint32_t gpsDutySleepSec() const override { return gps_duty_sleep_sec; }
+  void setPhoneFix(double lat, double lon, double alt, bool alt_valid, uint32_t age_s) override {
+    _phone.set(lat, lon, alt, alt_valid, age_s, millis());
   }
   void clearPhoneFix() override {
-    if (!_phone_fix_seen) return;
-    _phone_fix_seen = false;
-    _phone_unlinked = false;
-    _gps_duty_phase_until = 0;   // wake the GPS now rather than at the end of its nap
+    if (_phone.clear()) _gps_duty_phase_until = 0;   // wake the GPS now rather than at the end of its nap
   }
   void dropPhoneLink() override {
-    if (!_phone_fix_seen || _phone_unlinked) return;   // once: called on every loop
-    _phone_unlinked = true;
-    _gps_duty_phase_until = 0;   // a fix now, which then wins as the newer
+    if (_phone.dropLink()) _gps_duty_phase_until = 0;   // a fix now, which then wins as the newer
+  }
+  bool phoneFixAge(uint32_t& age_ms) const override {
+    if (!phoneFixFresh()) return false;
+    age_ms = _phone.ageMs(millis());
+    return true;
   }
   #else
   EnvironmentSensorManager(){};

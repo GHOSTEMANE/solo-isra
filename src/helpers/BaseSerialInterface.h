@@ -34,6 +34,14 @@ public:
   // the link the last command came in on. A single link has nothing to choose.
   virtual int replyTarget() const { return -1; }
   virtual void setReplyTarget(int target) { }
+  // Each link on its own (a protocol extension a host turns on for its link
+  // only): how many slots, whether one is the Bluetooth link and has a host
+  // connected, and a frame to that link alone. A single link has none of
+  // this: what needs it stays off.
+  virtual int linkCount() const { return 0; }
+  virtual bool linkIsBLE(int link) const { return false; }
+  virtual bool linkConnected(int link) const { return false; }
+  virtual size_t writeFrameTo(int link, const uint8_t src[], size_t len) { return 0; }
   virtual size_t writeFrame(const uint8_t src[], size_t len) = 0;
   virtual size_t checkRecvFrame(uint8_t dest[]) = 0;
 };

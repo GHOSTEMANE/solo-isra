@@ -44,6 +44,7 @@ class UITask;
 #include "NodePrefs.h"
 #include "ScopeList.h"
 #include "BotLog.h"
+#include "IsraProto.h"
 
 #include <RTClib.h>
 #include <helpers/ArduinoHelpers.h>
@@ -707,6 +708,11 @@ private:
   }
 
   void checkCLIRescueCmd();
+  // isra protocol extensions (IsraProto.h, docs/isra-protocol.md)
+  void handleIsraCmd(size_t len);
+  bool phonePosUsable() const;
+  bool pushPositionRequest(int only_link = -1);
+  void israLoop();
   bool cliRadioCommand(const char* command, char* reply, int n);
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
   void checkSerialInterface();
@@ -881,6 +887,8 @@ private:
   uint8_t repeat_scope_count;
 
   uint8_t cmd_frame[MAX_FRAME_SIZE + 1];
+  isra::LinkCaps _link_caps;        // what the host on each link turned on (HELLO)
+  isra::PosRequestGate _pos_req;    // POSITION REQUEST pushes, once a minute at most
   uint8_t out_frame[MAX_FRAME_SIZE + 1];
   CayenneLPP telemetry;
 
