@@ -112,7 +112,7 @@ jobs:
         env:
           NEW: ${{ needs.check.outputs.new }}
         run: |
-          FIRMWARE_VERSION="${NEW}-isra-$(git rev-parse --short=8 HEAD)" bash build.sh build-firmware WioTrackerL1_companion_solo_dual
+          FIRMWARE_VERSION="${NEW}-isra" bash build.sh build-firmware WioTrackerL1_companion_solo_dual
           (cd out && sha256sum *.uf2) | tee uf2.sha256
 
       - uses: actions/upload-artifact@v4
