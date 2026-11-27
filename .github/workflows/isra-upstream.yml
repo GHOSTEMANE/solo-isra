@@ -1,13 +1,22 @@
 name: isra - nova versão do Solo?
 
 # Todos os dias vê se o Solo lançou uma versão nova. Se sim, tenta reaplicar a
-# isra por cima dela, só aqui dentro (nada é enviado nem instalado), e abre uma
-# issue a dizer se reaplica sem conflitos ou onde choca.
+# isra por cima dela, só aqui dentro (o ramo isra não muda e nada é instalado).
+# - Com conflitos: abre uma issue a dizer onde choca.
+# - Sem conflitos: corre os testes, compila o UF2 e abre uma issue com a ligação
+#   para o descarregar (artefacto da execução, 30 dias). A issue chega por email.
+# À mão (Run workflow) com "teste" ligado: faz o mesmo sobre a versão atual, para
+# ver o caminho todo a funcionar (issue com "[teste]" no título).
 
 on:
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
+    inputs:
+      teste:
+        description: 'Teste: compilar sobre a versão atual e abrir a issue'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +25,11 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.r.outputs.new }}
+      base: ${{ steps.r.outputs.base }}
+      title: ${{ steps.r.outputs.title }}
+      status: ${{ steps.r.outputs.status }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,43 +37,117 @@ jobs:
           fetch-depth: 0
 
       - name: Ver a última versão e reaplicar a isra por cima
+        id: r
         env:
           GH_TOKEN: ${{ github.token }}
+          TESTE: ${{ inputs.teste }}
         run: |
           git remote add solo https://github.com/MarekZegare4/MeshCore-Solo.git
           git fetch -q solo --tags
           BASE=$(cat .isra-base)
           NEW=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           echo "isra sobre $BASE; última versão do Solo: $NEW"
-          [ "$NEW" = "$BASE" ] && { echo "Sem versão nova."; exit 0; }
-
           TITLE="Solo $NEW saiu: reaplicar a isra"
-          if gh issue list --state all --limit 200 --json title --jq '.[].title' | grep -Fxq "$TITLE"; then
-            echo "A issue já existe."; exit 0
+          if [ "$TESTE" = "true" ]; then
+            NEW=$BASE; TITLE="[teste] isra sobre o Solo $BASE: compilar e avisar"
+          else
+            [ "$NEW" = "$BASE" ] && { echo "Sem versão nova."; echo "status=none" >> "$GITHUB_OUTPUT"; exit 0; }
+            if gh issue list --state all --limit 200 --json title --jq '.[].title' | grep -Fxq "$TITLE"; then
+              echo "A issue já existe."; echo "status=none" >> "$GITHUB_OUTPUT"; exit 0
+            fi
           fi
+          { echo "new=$NEW"; echo "base=$BASE"; echo "title=$TITLE"; } >> "$GITHUB_OUTPUT"
 
           git config user.name isra-bot
           git config user.email isra-bot@users.noreply.github.com
           BEFORE=$(git log --oneline "$BASE"..HEAD)
           if git rebase --onto "$NEW" "$BASE" HEAD > rebase.log 2>&1; then
-            RES="Reaplica sem conflitos."
-            AFTER=$(git log --oneline "$NEW"..HEAD)
-          else
-            RES="Conflito ao reaplicar, no commit $(git log -1 --oneline REBASE_HEAD 2>/dev/null). Ficheiros:
-          $(git diff --name-only --diff-filter=U)"
-            AFTER="(parou no conflito)"
-            git rebase --abort
+            echo "status=clean" >> "$GITHUB_OUTPUT"
+            echo "Reaplica sem conflitos; a compilação segue no passo seguinte."
+            exit 0
           fi
-
+          echo "status=conflict" >> "$GITHUB_OUTPUT"
+          FILES=$(git diff --name-only --diff-filter=U)
+          AT=$(git log -1 --oneline REBASE_HEAD 2>/dev/null)
+          git rebase --abort
           {
             echo "A versão oficial **$NEW** saiu. A isra está sobre **$BASE**."
             echo
-            echo "$RES"
-            echo
-            echo "Commits da isra antes:"
+            echo "**Conflito ao reaplicar**, no commit $AT. Ficheiros:"
+            echo '```'; echo "$FILES"; echo '```'
+            echo "Commits da isra:"
             echo '```'; echo "$BEFORE"; echo '```'
-            echo "Depois de reaplicar (os que o Solo já tem desaparecem):"
-            echo '```'; echo "$AFTER"; echo '```'
             echo "Nada foi enviado nem instalado. Ver o ISRA.md, secção \"Quando sai uma versão nova do Solo\"."
+          } > body.md
+          gh issue create --title "$TITLE" --body-file body.md
+
+  build:
+    needs: check
+    if: needs.check.outputs.status == 'clean'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: isra
+          fetch-depth: 0
+
+      - name: Reaplicar a isra sobre ${{ needs.check.outputs.new }}
+        env:
+          NEW: ${{ needs.check.outputs.new }}
+          BASE: ${{ needs.check.outputs.base }}
+        run: |
+          git remote add solo https://github.com/MarekZegare4/MeshCore-Solo.git
+          git fetch -q solo --tags
+          git config user.name isra-bot
+          git config user.email isra-bot@users.noreply.github.com
+          git rebase --onto "$NEW" "$BASE" HEAD
+          git log --oneline "$NEW"..HEAD > isra-commits.txt
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - name: Testes unitários
+        run: pio test -e native
+
+      - name: Compilar para o Wio Tracker L1
+        env:
+          NEW: ${{ needs.check.outputs.new }}
+        run: |
+          FIRMWARE_VERSION="${NEW}-isra-$(git rev-parse --short=8 HEAD)" bash build.sh build-firmware WioTrackerL1_companion_solo_dual
+          (cd out && sha256sum *.uf2) | tee uf2.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uf2-isra-sobre-${{ needs.check.outputs.new }}
+          path: out/*.uf2
+          retention-days: 30
+
+      - name: Abrir a issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ needs.check.outputs.new }}
+          BASE: ${{ needs.check.outputs.base }}
+          TITLE: ${{ needs.check.outputs.title }}
+          OK: ${{ job.status }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "A versão oficial **$NEW** está disponível. A isra está sobre **$BASE**."
+            echo
+            if [ "$OK" = "success" ]; then
+              echo "**Reaplica sem conflitos, os testes passam e o UF2 está pronto.**"
+              echo
+              echo "Descarregar: $RUN (fundo da página, artefacto \`uf2-isra-sobre-$NEW\`, 30 dias)."
+              echo
+              echo "SHA-256:"
+              echo '```'; cat uf2.sha256 2>/dev/null; echo '```'
+              echo "Instalar só por USB, como sempre: backup, duplo clique no RST, copiar o UF2, desligar o interruptor 15 s, verificar."
+            else
+              echo "**Reaplica sem conflitos, mas os testes ou a compilação falharam.** Ver: $RUN"
+            fi
+            echo
+            echo "Commits da isra depois de reaplicar:"
+            echo '```'; cat isra-commits.txt 2>/dev/null; echo '```'
+            echo "O ramo isra não mudou. Depois de instalar e testar, pedir para atualizar o ramo isra para esta versão."
           } > body.md
           gh issue create --title "$TITLE" --body-file body.md

@@ -73,7 +73,7 @@ Sempre por USB, nunca por Bluetooth.
 
 ## Quando sai uma versão nova do Solo
 
-A Action **isra - nova versão do Solo?** vê todos os dias se saiu versão nova. Se sim, tenta reaplicar a `isra` por cima, só dentro da Action, e abre uma issue a dizer se reaplica sem conflitos ou onde choca. Não envia nem instala nada.
+A Action **isra - nova versão do Solo?** vê todos os dias se saiu versão nova. Se sim, tenta reaplicar a `isra` por cima, só dentro da Action. Com conflitos, abre uma issue a dizer onde choca. Sem conflitos, corre os testes, compila o UF2 e abre uma issue com a ligação para o descarregar (artefacto da execução, 30 dias) e o SHA-256; a issue chega por email. O ramo `isra` não muda e nada é instalado: instala-se à mão por USB e depois atualiza-se o ramo (ver abaixo). Para ver o caminho todo a funcionar: Run workflow com "teste" ligado (compila sobre a versão atual; issue com "[teste]").
 
 À mão:
 
