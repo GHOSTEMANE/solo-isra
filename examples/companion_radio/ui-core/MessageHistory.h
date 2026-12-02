@@ -1,5 +1,19 @@
 #pragma once
 #include "../TextFit.h"   // texts kept cut on a whole character
+#include "../IsraProto.h"  // isra: SENT_* states of a device-sent DM
+
+// isra: tell the mesh a device-sent DM changed state (docs/isra-protocol.md, section 3).
+// Called through this so a stand-in mesh without onSentDmStatus (upstream's
+// MessageHistory tests) still compiles: the call is then simply left out.
+namespace isra_hist {
+template <class M>
+auto sentDmStatus(M& m, const uint8_t* prefix, uint32_t ts, uint8_t status, uint8_t attempt, int)
+    -> decltype(m.onSentDmStatus(prefix, ts, status, attempt), void()) {
+  m.onSentDmStatus(prefix, ts, status, attempt);
+}
+template <class M>
+void sentDmStatus(M&, const uint8_t*, uint32_t, uint8_t, uint8_t, long) {}
+}
 // Message history store for MessagesScreen: two RAM ring buffers (channel + DM)
 // with their per-entry delivery state (channel "relayed into mesh" echo, DM
 // end-to-end ACK + auto-resend) and the per-channel unread counters. Pure
@@ -545,7 +559,7 @@ public:
 #ifdef HIST_ARCHIVE
         if (_arc) _arc->dmUpdate(e);        // the thread is read from it: a dot per send
 #endif
-        the_mesh.onSentDmStatus(e.prefix, e.msg_ts, isra::SENT_RETRYING, e.attempt);
+        isra_hist::sentDmStatus(the_mesh, e.prefix, e.msg_ts, isra::SENT_RETRYING, e.attempt, 0);
       } else {
         failDm(e);                          // couldn't compose/send — give up
       }
@@ -618,7 +632,7 @@ private:
 #ifdef HIST_ARCHIVE
     if (_arc) _arc->dmUpdate(e);
 #endif
-    the_mesh.onSentDmStatus(e.prefix, e.msg_ts, isra::SENT_FAILED, e.attempt);
+    isra_hist::sentDmStatus(the_mesh, e.prefix, e.msg_ts, isra::SENT_FAILED, e.attempt, 0);
   }
 
 #ifdef HIST_ARCHIVE
